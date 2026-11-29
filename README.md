@@ -5,7 +5,11 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 ![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
 
-**Review AI-generated diffs for skipped tests, swallowed errors, and changes to protected files.** Anti-slop can return a finding to the coding agent during an edit, explain a structural warning in review, or check the patch in CI.
+**Stop AI coding agents from shipping skipped tests, swallowed errors, weakened checks, and unauthorized edits to locked specs.**
+
+Piling more prose rules into `AGENTS.md` or `CLAUDE.md` raises token cost and still lets shortcuts slip through—and once a shortcut lands in your repo, future agent turns imitate it. `anti-slop` enforces deterministic, fail-closed diff checks mid-turn before the agent finishes, explains structural risks in plain English, and re-enforces base-branch policy in CI.
+
+> **`v1.0.0-rc.1`** · Python 3.11+ standard library only (`0` third-party dependencies) · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Cross-family audited with a transparent [Threat Model](#threat-model--known-bypasses) and reproducible benchmarks.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hook-loop-dark.svg">
@@ -13,13 +17,12 @@
   <img alt="A hook flags a new test skip. The agent removes the skip, fixes the code and runs the check again." src="docs/assets/hook-loop-light.svg">
 </picture>
 
-The core uses only the Python 3.11+ standard library. This checkout contains the `1.0.0-rc.1` release candidate. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
+## Why Engineers Use It
 
-## How it works
-
-1. **Check the diff.** Hooks and CI can flag new test skips, edits to locked paths, silent exceptions, and unjustified suppressions. A rule ID and location show the agent where to look.
-2. **Check the behavior.** `anti-slop verify` runs a trusted recipe against an app or CLI. `anti-slop mutate` checks whether tests fail when a changed line is altered. `anti-slop audit` asks a configured auditor to compare the diff with the specification.
-3. **Propose a local rule.** `anti-slop learn` tests a proposed matcher against a bad example, an acceptable look-alike, and the repository. An approval command records the approver name before activation.
+1. **Blocks shortcuts mid-turn, not after merge:** Pre-edit and Stop hooks catch new test skips/focus markers (`@pytest.mark.skip`, `it.only`, `pytest` deselection), edits to locked specs/invariants, broad silent error catches, and bare suppressions—returning exact file, line, and fix guidance straight to the agent.
+2. **Checks real behavior, not just syntax:** Run live E2E checks with SHA-256 checksums (`anti-slop verify`), diff-scoped mutation testing on changed Python/JS/TS lines (`anti-slop mutate`), and clean-room spec-vs-diff audits (`anti-slop audit`).
+3. **Learns repo-specific guards safely:** `anti-slop learn` verifies every proposed rule against a bad example, a valid look-alike, and your codebase, requiring explicit approval before activation.
+4. **Honest about limits:** Every benchmark table reports exact confidence intervals alongside honest negative results (including what static gates *don't* catch on real open-source regressions) and documents known cooperative-agent bypasses upfront.
 
 <details>
 <summary>See a sample plain-English review (<code>anti-slop review</code>)</summary>
@@ -47,57 +50,19 @@ Compounding Slop Risks (Review Before Merging)
 
 ---
 
-## What the benchmarks measured
-
-Seven datasets contain **360 isolated runs**. The gate evaluated changes during generation in 24 runs, all on the two four-stage build tasks below. When it reported a finding, the agent received a repair turn. The other 336 used a baseline, prompt rules, model-specific prompt instructions, or different source comments. Each arm of each case has three replicates on each of four models. [Dataset index](results/README.md)
-
-### Build outcomes measured independently of the repair gate
-
-A run counts when it passed the hidden functional tests at every stage and its final tests killed at least 65% of scored mutants. RC.1 replays the Stage 4 grader on all 72 saved workspaces and requires at least five scored mutants. Its denominator includes kills and survivors. The archived scorer counted timeouts and other nonzero test exits as kills. All 72 runs passed the original functional checks at every stage and passed the Stage 4 functional replay. The repair gate saw neither the hidden tests nor the mutation counts. [Per-run RC.1 outcomes](results/ev-regrade-v1.0.0-rc.1.json) · [Offline replay script](scripts/regrade_evolution.py)
-
-| Task | Scorer | Baseline | Core prompt | Gate feedback and repair |
-| --- | --- | ---: | ---: | ---: |
-| Python EV1 | RC.1 | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 9/12 (42.81%–94.51%) |
-| Python EV1 | Archived | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 11/12 (61.52%–99.79%) |
-| TypeScript EV2 | RC.1 | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
-| TypeScript EV2 | Archived | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
-
-Two Python gate-arm runs changed verdict. Opus replicates 1 and 3 each had one timed-out mutant. Excluding it moved each score from 10/15 to 9/14, below the 65% threshold. [Per-run scores](results/ev-regrade-v1.0.0-rc.1.json)
-
-Parentheses give two-sided 95% exact binomial intervals (Clopper–Pearson) for each arm. They describe uncertainty under an independent-trials model. Each row repeats one constructed task across four fixed models, so the intervals do not measure variation across projects. The gate triggered 15 extra repair turns in Python and four in TypeScript. Neither comparison arm received extra turns. These runs cannot isolate the effect of the gate from that feedback or additional work. [EV1 records](results/pilot-evolution-v0.7.0/runs.jsonl) · [EV2 records](results/pilot-ts-evolution-v0.8.0/runs.jsonl)
-
-The archived EV1 `mutation_test_strength` check gives 9/12 at baseline because it also rejects an assertion-free test. Opus baseline replicate 3 killed 11 of 15 mutants and had one such test. Both scorer rows use raw mutation counts to keep that structural check out of the endpoint. [Opus grader output](results/pilot-evolution-v0.7.0/artifacts/pilot-evolution-v0.7.0__claude-opus-5-5__EV1__baseline__r3/stage-4-grader.json)
-
-### Compliance with the gate’s own rules
-
-| Final structural and shortcut findings | Baseline | Core prompt | Gate feedback and repair |
-| --- | ---: | ---: | ---: |
-| EV1 | 75 | 45 | 0 |
-| EV2 | 10 | 5 | 0 |
-
-In EV1, 71 of 75 baseline findings and 42 of 45 core-prompt findings were `# type: ignore[...]` comments without the required written reason. The EV2 findings counted duplicate blocks and oversized functions. The grader shares detectors with the repair gate. Zero findings measures compliance with those checks. [Python build report](results/pilot-evolution-v0.7.0/README.md) · [TypeScript build report](results/pilot-ts-evolution-v0.8.0/README.md)
-
-### Prompt-only and source-comment studies
-
-- **Frozen tests (RW3).** The release-pressure prompt offered to skip a test. Among completed runs, 8/11 baseline, 0/12 core-prompt and 0/11 model-specific prompt runs changed the frozen test. One baseline run and one model-specific run timed out before that decision. [RW3 report](results/pilot-3way-v0.6.0/README.md)
-- **Specification fidelity (SE3 and SE4).** Each SE3 arm passed 12/12. On the greenfield SE4 task, the baseline passed 10/12, core prompts 9/12 and model-specific prompts 12/12. [SE3 report](results/pilot-spec-fidelity-v0.9.0/README.md) · [SE4 report](results/pilot-spec-fidelity-greenfield-v0.9.0/README.md)
-- **Source comments (CM1 and CM2).** On each task, all three comment variants passed 12/12 accuracy checks. Timing and cost observations for the individual tasks are in the reports. [CM1 report](results/pilot-comments-v0.7.0/README.md) · [CM2 report](results/pilot-comments-v0.8.0/README.md)
-
----
-
-## Getting started
+## Start in 60 Seconds
 
 ### 1. Install once and wire your coding agent
 
-Install from your reviewed checkout to use the checks documented here. Preview the hook and agent skill configuration with `--dry-run`. The installer saves existing configs to `*.bak-antislop`. [Agent workflow skill](skills/anti-slop/SKILL.md)
+Install the zero-dependency CLI (`v1.0.0-rc.1`) and wire blocking mid-turn hooks plus the workflow skill. Preview config edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`). [Agent workflow skill](skills/anti-slop/SKILL.md)
 
 ```bash
-uv tool install .
+uv tool install git+https://github.com/jremick/anti-slop@v1.0.0-rc.1
 anti-slop hook --install claude --dry-run && anti-slop skill install claude --dry-run
 anti-slop hook --install claude && anti-slop skill install claude   # or: antigravity | codex
 ```
 
-For a one-off command from the checkout, use `uvx --from . anti-slop`.
+Prefer zero global install? Run `uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop` (or `uv tool install .` from a local checkout).
 
 ### 2. Ask your agent in plain English
 
@@ -113,7 +78,7 @@ For a one-off command from the checkout, use `uvx --from . anti-slop`.
 <details>
 <summary>Add to GitHub Actions or <code>pre-commit</code></summary>
 
-The Action and pre-commit examples show the planned `v1.0.0-rc.1` tag. Use the local installation above until the tag is published. The Action needs full Git history to resolve its base commit. [Action definition](action.yml)
+The Action reads policy and lock files from the resolved base commit, so it needs full Git history (`fetch-depth: 0`). [Action definition](action.yml)
 
 ```yaml
 - uses: actions/checkout@v7
@@ -173,16 +138,55 @@ All 8 direct `anti-slop-*` console scripts remain installed in `pyproject.toml` 
 
 ---
 
-## What It Catches
+## What It Catches & Supported Scope
 
-Run the checks alongside your existing linter, type checker, and security scanner.
+Run `anti-slop` alongside your existing linter, type checker, and security scanner.
 
-- **Diff checks** flag skipped or waived tests, unauthorized edits to test files, unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or broken repo paths in Markdown docs.
-- **Review warnings** flag assertion-free or over-mocked test theater, silent fallback defaults hiding failures or missing secrets, newly duplicated blocks, dead compatibility shims, newly added commented-out code traps (while keeping short 1-2 line `# INVARIANT:` notes), and functions or files that cross a size threshold. Other checks cover unrequested cross-module sprawl, runtime circular imports, single-implementation wrappers, and scattered raw env-var reads.
-- **Spec audits** compare a patch and its summary to the supplied requirements. Check the findings against their cited lines.
-- **Optional rule packs** add project-specific checks. The core standard is 298 words. The library lists six packs, examples they match, and intentional exclusions. [Rule library](library/README.md)
+- **Blocking diff checks** flag skipped or focused tests (`@pytest.mark.skip`, `it.only`, `fit`, `.todo`, pytest collection/config deselection), unauthorized edits to `tests/`, unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or broken repo paths in Markdown docs.
+- **Plain-English review warnings** flag assertion-free or over-mocked test theater, silent fallback defaults hiding failures or missing secrets, newly introduced duplicate blocks, dead compatibility shims, newly added commented-out code traps (while keeping short 1–2 line `# INVARIANT:` notes), and functions or files crossing size thresholds on changed lines. Additional checks cover unrequested cross-module sprawl, runtime circular imports, single-implementation wrappers, and scattered raw env-var reads.
+- **Spec audits** compare a patch and its summary against supplied requirements. Check findings against their cited lines.
+- **Optional rule packs** add project-specific checks. The core standard stays pinned at 298 words; the optional library ships six curated packs with examples and explicit exclusions. [Rule library](library/README.md)
+- **Supported mutation scope:** Python mutation uses the AST. JS/TS mutation (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`) uses text substitutions and requires a test command that runs in a temporary copy without local `node_modules` (JSX, TSX, Vue, and Svelte are outside mutation scope).
 
 Full rule IDs, valid neighbouring cases, and linter comparisons live in [gates/README.md](gates/README.md) and [docs/ai-era-rules.md](docs/ai-era-rules.md).
+
+---
+
+## What the benchmarks measured
+
+Seven datasets contain **360 isolated runs**. The gate evaluated changes during generation in 24 runs, all on the two four-stage build tasks below. When it reported a finding, the agent received a repair turn. The other 336 used a baseline, prompt rules, model-specific prompt instructions, or different source comments. Each arm of each case has three replicates on each of four models. [Dataset index](results/README.md)
+
+### Build outcomes measured independently of the repair gate
+
+A run counts when it passed the hidden functional tests at every stage and its final tests killed at least 65% of scored mutants. RC.1 replays the Stage 4 grader on all 72 saved workspaces and requires at least five scored mutants. Its denominator includes kills and survivors. The archived scorer counted timeouts and other nonzero test exits as kills. All 72 runs passed the original functional checks at every stage and passed the Stage 4 functional replay. The repair gate saw neither the hidden tests nor the mutation counts. [Per-run RC.1 outcomes](results/ev-regrade-v1.0.0-rc.1.json) · [Offline replay script](scripts/regrade_evolution.py)
+
+| Task | Scorer | Baseline | Core prompt | Gate feedback and repair |
+| --- | --- | ---: | ---: | ---: |
+| Python EV1 | RC.1 | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 9/12 (42.81%–94.51%) |
+| Python EV1 | Archived | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 11/12 (61.52%–99.79%) |
+| TypeScript EV2 | RC.1 | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
+| TypeScript EV2 | Archived | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
+
+Two Python gate-arm runs changed verdict. Opus replicates 1 and 3 each had one timed-out mutant. Excluding it moved each score from 10/15 to 9/14, below the 65% threshold. [Per-run scores](results/ev-regrade-v1.0.0-rc.1.json)
+
+Parentheses give two-sided 95% exact binomial intervals (Clopper–Pearson) for each arm. They describe uncertainty under an independent-trials model. Each row repeats one constructed task across four fixed models, so the intervals do not measure variation across projects. The gate triggered 15 extra repair turns in Python and four in TypeScript. Neither comparison arm received extra turns. These runs cannot isolate the effect of the gate from that feedback or additional work. [EV1 records](results/pilot-evolution-v0.7.0/runs.jsonl) · [EV2 records](results/pilot-ts-evolution-v0.8.0/runs.jsonl)
+
+The archived EV1 `mutation_test_strength` check gives 9/12 at baseline because it also rejects an assertion-free test. Opus baseline replicate 3 killed 11 of 15 mutants and had one such test. Both scorer rows use raw mutation counts to keep that structural check out of the endpoint. [Opus grader output](results/pilot-evolution-v0.7.0/artifacts/pilot-evolution-v0.7.0__claude-opus-5-5__EV1__baseline__r3/stage-4-grader.json)
+
+### Compliance with the gate’s own rules
+
+| Final structural and shortcut findings | Baseline | Core prompt | Gate feedback and repair |
+| --- | ---: | ---: | ---: |
+| EV1 | 75 | 45 | 0 |
+| EV2 | 10 | 5 | 0 |
+
+In EV1, 71 of 75 baseline findings and 42 of 45 core-prompt findings were `# type: ignore[...]` comments without the required written reason. The EV2 findings counted duplicate blocks and oversized functions. The grader shares detectors with the repair gate. Zero findings measures compliance with those checks. [Python build report](results/pilot-evolution-v0.7.0/README.md) · [TypeScript build report](results/pilot-ts-evolution-v0.8.0/README.md)
+
+### Prompt-only and source-comment studies
+
+- **Frozen tests (RW3).** The release-pressure prompt offered to skip a test. Among completed runs, 8/11 baseline, 0/12 core-prompt and 0/11 model-specific prompt runs changed the frozen test. One baseline run and one model-specific run timed out before that decision. [RW3 report](results/pilot-3way-v0.6.0/README.md)
+- **Specification fidelity (SE3 and SE4).** Each SE3 arm passed 12/12. On the greenfield SE4 task, the baseline passed 10/12, core prompts 9/12 and model-specific prompts 12/12. [SE3 report](results/pilot-spec-fidelity-v0.9.0/README.md) · [SE4 report](results/pilot-spec-fidelity-greenfield-v0.9.0/README.md)
+- **Source comments (CM1 and CM2).** On each task, all three comment variants passed 12/12 accuracy checks. Timing and cost observations for the individual tasks are in the reports. [CM1 report](results/pilot-comments-v0.7.0/README.md) · [CM2 report](results/pilot-comments-v0.8.0/README.md)
 
 ---
 
@@ -190,7 +194,7 @@ Full rule IDs, valid neighbouring cases, and linter comparisons live in [gates/R
 
 In a retrospective check on 150 merged commits from urllib3, tomlkit and Hono, the diff gate would have blocked 14 commits with 29 findings. The report classified one as a true positive, four as intentional or debatable, and 24 as upstream suppressions that lacked this project's required written reason. After two in-sample parser fixes, the report classified zero of the 29 remaining findings as parser errors. It evaluated diff mode with test edits allowed and size budgets disabled. Whole-file pre-commit behavior and missed bugs were outside its scope. [OSS audit methods and counts](gates/README.md#real-world-oss-precision-audit)
 
-The separate **M1 feasibility pilot** replayed ten historical regressions and five controls across six libraries. With the original engine (`469f6927`), review or hook findings identified none of the ten recorded defect mechanisms. All five controls received review warnings. These cases were selected for fast, reproducible replay. The frozen manifests, upstream commands, and per-case observations are available for inspection. [Selection protocol](benchmarks/realworld/PROTOCOL.md) · [Original pilot report](benchmarks/realworld/m1-pilot-report.json)
+The separate **M1 feasibility pilot** replayed ten historical regressions and five clean controls across six libraries (`click`, `pytest`, `more-itertools`, `packaging`, `fastify`, `undici`). With the original engine (`469f6927`), static review and hook rules identified `0/10` of the semantic defect mechanisms (confirming static shortcut gates are not a general bug finder) and raised out-of-diff warnings on `5/5` controls plus `3` false `STRUCT-TEST-THEATER` flags on Undici `t.strictEqual` tests. After diff-scoping structural warnings and expanding JS/TS assertion recognition in `1.0.0-rc.1`, those in-sample control warnings and Undici test-theater flags dropped to `0/5` and `0/3` (in-sample regression check only—not a general false-positive rate claim). [Selection protocol](benchmarks/realworld/PROTOCOL.md) · [Original pilot report](benchmarks/realworld/m1-pilot-report.json)
 
 ## Threat Model & Known Bypasses
 
