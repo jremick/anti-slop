@@ -4,6 +4,7 @@ plain-English review workflow (gates/review.py), and diff_check.py --structural/
 
 from __future__ import annotations
 
+import difflib
 import json
 from pathlib import Path
 import subprocess
@@ -41,6 +42,77 @@ class StructuralDetectorsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def review_edit(self, path, before, after, **options):
+        (self.root / path).write_text(after, encoding="utf-8")
+        diff = "".join(difflib.unified_diff(
+            before.splitlines(True), after.splitlines(True), "a/" + path, "b/" + path,
+        ))
+        return review.review_diff(diff, repo_root=self.root, **options)["warnings"]
+
+    def test_review_size_reports_threshold_crossings_on_changed_lines(self) -> None:
+        for path, before, insertion in (
+            ("model.py", "def model():\n    first()\n    return dispatch()\n", "    second()\n"),
+            ("model.js", "function model () {\n  first()\n  return dispatch()\n}\n", "  second()\n"),
+        ):
+            with self.subTest(path=path):
+                after = before.replace("first()\n", "first()\n" + insertion)
+                threshold = len(before.splitlines())
+                options = {"max_file_lines": threshold, "max_func_lines": threshold}
+                findings = self.review_edit(path, before, after, **options)
+                self.assertEqual({(h["code"], h["line"]) for h in findings},
+                                 {("STRUCT-GOD-FILE", 3), ("STRUCT-GOD-FUNCTION", 3)})
+                later = after.replace("second()\n", "second()\n" + insertion)
+                self.assertEqual(self.review_edit(path, after, later, **options), [])
+                renamed = later.replace("model", "renamed")
+                self.assertEqual(self.review_edit(path, later, renamed, **options), [])
+                full = review.review_files([path], repo_root=self.root, **options)
+                self.assertEqual(_codes(full["warnings"]), {"STRUCT-GOD-FILE", "STRUCT-GOD-FUNCTION"})
+
+    def test_new_branch_threshold_in_preexisting_oversize_function(self) -> None:
+        before = "def calc(x):\n    if x:\n        first()\n    return dispatch()\n"
+        after = before.replace("    return", "    if x > 1:\n        second()\n    return")
+        findings = self.review_edit("model.py", before, after, max_func_lines=2, max_func_branches=1)
+        self.assertEqual([(h["code"], h["line"]) for h in findings], [("STRUCT-GOD-FUNCTION", 4)])
+
+    def test_review_only_attributes_duplicate_blocks_to_added_logic(self) -> None:
+        lines = [f"  destination.persist(record.field_{i}, context.id);\n" for i in range(10)]
+        first = "function save() {\n" + "".join(lines) + "}\n"
+        # The two functions already share a duplicate window of seven statements.
+        sparse = "function update() {\n" + "".join(lines[:7] + lines[8:]) + "}\n"
+        complete = sparse.replace(lines[6], lines[6] + lines[7])
+        self.assertEqual(self.review_edit("store.js", first + sparse, first + complete), [])
+        duplicate = self.review_edit("store.js", first, first + complete)
+        self.assertIn("STRUCT-DUPLICATE-BLOCK", _codes(duplicate))
+        self.assertTrue(all(hit["line"] > len(first.splitlines()) for hit in duplicate))
+
+    def test_one_line_can_introduce_a_new_duplicate(self) -> None:
+        lines = [f"  destination.persist(record.field_{i}, context.id);\n" for i in range(8)]
+        body = "".join(lines)
+        first = "function save() {\n" + body + "}\n"
+        second = "function update() {\n" + body + "}\n"
+        before = first + second.replace(lines[4], "  destination.flush();\n")
+        self.assertEqual([(h["code"], h["line"]) for h in self.review_edit(
+            "store.js", before, first + second)], [("STRUCT-DUPLICATE-BLOCK", 16)])
+
+    def test_standalone_diff_cannot_borrow_unrelated_checkout_size(self) -> None:
+        (self.root / "model.py").write_text("x = 1\n" * 30)
+        diff = "--- a/model.py\n+++ b/model.py\n@@ -1 +1 @@\n-before()\n+after()\n"
+        result = review.review_diff(diff, repo_root=self.root, max_file_lines=3)
+        self.assertEqual(result["warnings"], [])
+
+    def test_js_ts_test_plan_and_node_assertions(self) -> None:
+        for ext in ("js", "ts"):
+            for assertion in ("t.strictEqual(actual, 3)", "t.equal(actual, 3)",
+                              "t.deepEqual(actual, want)", "t.ok(actual)", "await t.rejects(op)",
+                              "t.throws(op)", "assert.deepStrictEqual(actual, want)",
+                              "assert.strict.equal(actual, 3)", "expect(actual).toEqual(want)"):
+                with self.subTest(ext=ext, assertion=assertion):
+                    source = "test('value', async (t) => {\n  " + assertion + "\n})\n"
+                    self.assertEqual(structural.check_test_theater_in_source("value.test." + ext, source), [])
+            empty = "test('value', (t) => {\n  t.plan(1)\n  compute() // t.ok(value)\n})\n"
+            hits = structural.check_test_theater_in_source("value.test." + ext, empty)
+            self.assertEqual([hit["meta"]["kind"] for hit in hits], ["assertion_free"])
 
     def test_test_theater_catches_bad_and_allows_valid_neighbours(self) -> None:
         bad_py = (

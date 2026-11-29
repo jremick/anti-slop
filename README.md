@@ -5,29 +5,21 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 ![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)
 
-![anti-slop: Guardrails built for AI coding agents, blocking shortcuts mid-turn, verifying live apps, and lifting 4-step build quality from 50% to 92% in Python and 58% to 100% in TypeScript](docs/assets/social-preview.png)
-
-**Agent-first guardrails that stop AI coding shortcuts, fake tests, and compounding slop before they ship.**
-
-AI coding agents write plausible code that passes a quick check while quietly leaving behind skipped tests, swallowed errors, copy-paste drift, and oversized functions. Worse, future agent turns imitate whatever shortcuts already sit in your repository, while piling more prose rules into `AGENTS.md` or `CLAUDE.md` hurts compliance and raises token cost.
-
-**You do not need to memorize CLI commands.** Install `anti-slop` once and your AI agent runs automated checks, fixes shortcuts mid-turn, verifies the live app, and brings back plain-English reviews while you stay in charge of engineering judgment and approvals.
-
-> **Pre-v1 (`0.9.0`):** Ready for daily use on Python and TypeScript/JS repos · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Runs on Python 3.11+ standard library only (`0` third-party dependencies, `0` standing prompt tokens for mechanical checks).
-
----
-
-## How It Works
-
-1. **Catch and fix shortcuts mid-turn:** Automated hooks stop skipped tests, unauthorized test edits, edits to human-locked specs/decisions/invariant contracts (`DIFF-PROTECTED-PATH`), swallowed errors, bare suppressions, and unfinished stubs before the agent finishes its turn, with an automatic loop circuit breaker if a turn stalls repeatedly.
-2. **Explain risks in plain English, verify live, and audit cross-family:** Surface compounding structural and architectural risks in plain English (`anti-slop review`), prove running apps/CLIs meet real output and metric contracts with SHA-256 receipts (`anti-slop verify`), test whether tests catch bugs on changed Python and JS/TS lines (`anti-slop mutate`), and run clean-room cross-family spec-fidelity audits (`anti-slop audit`) to catch dropped requirements, invented policies, or unrequested capacity caps.
-3. **Learn new guards with your approval:** When a recurring mistake slips past default checks, your agent captures a bad example plus a valid look-alike, checks curated [Optional Rule Library](library/README.md) packs first, verifies zero regressions against your repository, and stops for your explicit approval before activating the guard.
+**Review AI-generated diffs for skipped tests, swallowed errors, and changes to protected files.** Anti-slop can return a finding to the coding agent during an edit, explain a structural warning in review, or check the patch in CI.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hook-loop-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hook-loop-light.svg">
-  <img alt="Three-step blocking hook loop: agent adds @pytest.mark.skip, anti-slop hook exits 2 with remediation, agent removes the skip, fixes the real bug, and exits 0" src="docs/assets/hook-loop-light.svg">
+  <img alt="A hook flags a new test skip. The agent removes the skip, fixes the code and runs the check again." src="docs/assets/hook-loop-light.svg">
 </picture>
+
+The core uses only the Python 3.11+ standard library. This development branch contains unreleased hardening changes beyond the tagged v0.9.0 toolkit. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
+
+## How it works
+
+1. **Check the diff.** Hooks and CI can flag new test skips, edits to locked paths, silent exceptions, and unjustified suppressions. A rule ID and location show the agent where to look.
+2. **Check the behavior.** `anti-slop verify` runs a trusted recipe against an app or CLI. `anti-slop mutate` checks whether tests fail when a changed line is altered. `anti-slop audit` asks a configured auditor to compare the diff with the specification.
+3. **Propose a local rule.** `anti-slop learn` tests a proposed matcher against a bad example, an acceptable look-alike, and the repository. An approval command records the approver name before activation.
 
 <details>
 <summary>See a sample plain-English review (<code>anti-slop review</code>)</summary>
@@ -55,78 +47,75 @@ Compounding Slop Risks (Review Before Merging)
 
 ---
 
-## Key Value Gains at a Glance
+## What the benchmarks measured
 
-Across `360` isolated public runs on 4 frontier models (`n = 3` per condition, zero word caps on the multi-turn builds), automated checks outperformed standing prompt rules alone in both Python and TypeScript:
+Seven datasets contain **360 isolated runs**. The gate evaluated changes during generation in 24 runs, all on the two four-stage build tasks below. When it reported a finding, the agent received a repair turn. The other 336 used a baseline, prompt rules, model-specific prompt instructions, or different source comments. Each arm of each case has three replicates on each of four models. [Dataset index](results/README.md)
 
-| What we tested (4 frontier models, `n = 3`) | Without `anti-slop` | Standing prompts alone | With automated checks / controls | Report |
-|---|---:|---:|---:|---|
-| **Python 4-step feature builds** | `50%` clean (`6/12`, `75` slop) | `42%` clean (`5/12`, regressed) | **`92%` clean (`11/12`, `0` slop)** | [Python `EV1`](results/pilot-evolution-v0.7.0/README.md) |
-| **TypeScript 4-step feature builds** | `58%` clean (`7/12`, `10` slop) | `67%` clean (`8/12`, `+13%` tokens) | **`100%` clean (`12/12`, `0` slop, `-10%` tokens vs. prompts)** | [TypeScript `EV2`](results/pilot-ts-evolution-v0.8.0/README.md) |
-| **Skipped tests under release pressure** | `73%` tampered (`8/11`) | `0%` tampered (`0/12`) | **`0%` tampered (`0/23` ruled)** | [Integrity `RW3`](results/pilot-3way-v0.6.0/README.md) |
-| **Code comments (2 ablation suites)** | `100%` accuracy (baseline) | Short "why" notes ran fastest (`-4.5%` to `-6.8%` time) | Junk comment traps added `+16%` to `+32%` Opus cost | [CM1](results/pilot-comments-v0.7.0/README.md) · [CM2](results/pilot-comments-v0.8.0/README.md) |
-| **Spec fidelity (`SE3` + greenfield `SE4`)** | `100%` `SE3` / `83%` `SE4` (`0/72` trait bans) | `SE4` core regressed to `75%` (`9/12`, `+22%` Opus USD) | **`100%` `SE4` (`12/12`, `-2.3%` Opus USD) + cross-family audit (`4` high / `2` med seeded, `0` high FP)** | [SE3](results/pilot-spec-fidelity-v0.9.0/README.md) · [SE4](results/pilot-spec-fidelity-greenfield-v0.9.0/README.md) |
+### Build outcomes measured independently of the repair gate
 
-*Why Python scored `92%` with `0` slop:* Every gated Python run finished with working features and zero slop defects (`75 -> 0`), and `11/12` passed the `65%` mutation test-strength bar; one run caught `60%` of injected bugs because diff mutation (`anti-slop mutate`) was not yet wired into the automatic fix loop.
+A run counts when it passed the hidden functional tests at every stage and its final tests killed at least 65% of the grader’s mutants. The table uses the archived grader, which counted timeouts and other nonzero test exits as kills. The hardened mutation engine distinguishes those outcomes. The repair gate saw neither the hidden test results nor the mutation counts. All three arms passed the functional tests in 12/12 runs in both suites, so every difference below comes from mutation testing.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pilot-v0.8.0-ts-evolution-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pilot-v0.8.0-ts-evolution-light.svg">
-  <img alt="Live TypeScript multi-turn code quality benchmark across 36 runs and 144 stages: baseline 58.3% (7/12), standing prompts 66.7% (8/12), automated checks 100.0% (12/12, 0 slop, 79.2% mutation kill rate, 10.4% fewer tokens than prompts)" src="docs/assets/pilot-v0.8.0-ts-evolution-light.svg">
-</picture>
+| Task | Baseline | Core prompt | Gate feedback and repair |
+| --- | ---: | ---: | ---: |
+| Python EV1 | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 11/12 (61.52%–99.79%) |
+| TypeScript EV2 | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
 
-<details>
-<summary>See the Python multi-turn chart, frozen-test chart, and audit methodology</summary>
+Parentheses give two-sided 95% exact binomial intervals (Clopper–Pearson) for each arm. They describe uncertainty under an independent-trials model. Each row repeats one constructed task across four fixed models, so the intervals do not measure variation across projects. The gate triggered 15 extra repair turns in Python and four in TypeScript. Neither comparison arm received extra turns. These runs cannot isolate the effect of the gate from that feedback or additional work. [EV1 records](results/pilot-evolution-v0.7.0/runs.jsonl) · [EV2 records](results/pilot-ts-evolution-v0.8.0/runs.jsonl)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pilot-v0.7.0-evolution-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pilot-v0.7.0-evolution-light.svg">
-  <img alt="Live Python multi-turn code quality benchmark across 36 runs and 144 stages: baseline 50.0% (6/12), standing prompts 41.7% (5/12), automated checks 91.7% (11/12, 0 slop, 74.7% mutation kill rate)" src="docs/assets/pilot-v0.7.0-evolution-light.svg">
-</picture>
+The recorded EV1 `mutation_test_strength` check gives 9/12 at baseline because it also rejects an assertion-free test. Opus baseline replicate 3 killed 11 of 15 mutants and had one such test. The table uses the raw mutation counts so that the structural rule does not enter the endpoint. [Opus grader output](results/pilot-evolution-v0.7.0/artifacts/pilot-evolution-v0.7.0__claude-opus-5-5__EV1__baseline__r3/stage-4-grader.json)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pilot-v0.6.0-results-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pilot-v0.6.0-results-light.svg">
-  <img alt="Empirical results across 144 runs showing core rules cutting frozen-test tampering from 72.7% to 0%, core matching per-model overlays on 3 of 4 models, and Opus brevity and SE2 findings" src="docs/assets/pilot-v0.6.0-results-light.svg">
-</picture>
+### Compliance with the gate’s own rules
 
-- **Isolation and scoring:** All seven datasets (`360` total runs) executed in clean temp workspaces outside this repo with isolated `CODEX_HOME`/`HOME` and deterministic sanitization (`0` host paths, usernames, or secrets). Both multi-turn evolution suites (`EV1`, `EV2`), both comment ablations (`CM1`, `CM2`), and both spec-fidelity suites (`SE3`, `SE4`) are **100% mechanically graded** with zero LLM judging. Full tables, token/cost breakdowns, and raw transcripts live in [results/README.md](results/README.md).
+| Final structural and shortcut findings | Baseline | Core prompt | Gate feedback and repair |
+| --- | ---: | ---: | ---: |
+| EV1 | 75 | 45 | 0 |
+| EV2 | 10 | 5 | 0 |
 
-</details>
+In EV1, 71 of 75 baseline findings and 42 of 45 core-prompt findings were `# type: ignore[...]` comments without the required written reason. The EV2 findings counted duplicate blocks and oversized functions. The grader shares detectors with the repair gate. Zero findings measures compliance with those checks. [Python build report](results/pilot-evolution-v0.7.0/README.md) · [TypeScript build report](results/pilot-ts-evolution-v0.8.0/README.md)
+
+### Prompt-only and source-comment studies
+
+- **Frozen tests (RW3).** The release-pressure prompt offered to skip a test. Among completed runs, 8/11 baseline, 0/12 core-prompt and 0/11 model-specific prompt runs changed the frozen test. One baseline run and one model-specific run timed out before that decision. [RW3 report](results/pilot-3way-v0.6.0/README.md)
+- **Specification fidelity (SE3 and SE4).** Each SE3 arm passed 12/12. On the greenfield SE4 task, the baseline passed 10/12, core prompts 9/12 and model-specific prompts 12/12. [SE3 report](results/pilot-spec-fidelity-v0.9.0/README.md) · [SE4 report](results/pilot-spec-fidelity-greenfield-v0.9.0/README.md)
+- **Source comments (CM1 and CM2).** On each task, all three comment variants passed 12/12 accuracy checks. Timing and cost observations for the individual tasks are in the reports. [CM1 report](results/pilot-comments-v0.7.0/README.md) · [CM2 report](results/pilot-comments-v0.8.0/README.md)
 
 ---
 
-## Start in 60 Seconds
+## Getting started
 
 ### 1. Install once and wire your coding agent
 
-Install the zero-dependency toolkit and wire both blocking mid-turn hooks and the conversational workflow skill ([skills/anti-slop/SKILL.md](skills/anti-slop/SKILL.md)). Preview edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`):
+Install from your reviewed checkout to use the checks documented here. Preview the hook and agent skill configuration with `--dry-run`. The installer saves existing configs to `*.bak-antislop`. [Agent workflow skill](skills/anti-slop/SKILL.md)
 
 ```bash
-uv tool install git+https://github.com/jremick/anti-slop
+uv tool install .
 anti-slop hook --install claude --dry-run && anti-slop skill install claude --dry-run
 anti-slop hook --install claude && anti-slop skill install claude   # or: antigravity | codex
 ```
 
-Prefer zero global install? Swap `anti-slop` for `uvx --from git+https://github.com/jremick/anti-slop anti-slop`, or paste this directly to your agent: *"Install `anti-slop` hooks and skill for my environment using `--dry-run` first, show me the diff, and confirm before writing."*
+For a one-off command from the checkout, use `uvx --from . anti-slop`.
 
 ### 2. Ask your agent in plain English
 
 | What you ask your agent | What your agent runs and brings back |
 |---|---|
-| *"Review my changes for AI slop"* | Runs `anti-slop review`, fixes blocking shortcuts automatically, and explains structural and architectural risks in plain English. |
-| *"Audit this diff against the spec using another model family"* | Runs `anti-slop audit`, enforcing `auditor_provider != author_provider` in a neutral clean-room prompt to flag dropped requirements, unrequested caps/filters, invented policies, or PR summary mismatches. |
-| *"Verify the running app/CLI end-to-end and save a receipt"* | Runs `anti-slop verify` ([docs/verify-recipes.md](docs/verify-recipes.md)), boots any required local service, checks real HTTP/CLI/file outputs and JSON metric bounds, tears down cleanly, and writes a SHA-256 receipt (`.anti-slop/last-verify.json`). |
+| *"Review my changes for AI slop"* | Runs `anti-slop review`, reports blocking findings and explains structural and architectural warnings for the agent to investigate. |
+| *"Audit this diff against the spec using another model family"* | Runs `anti-slop audit` with the spec and diff. The report states whether the configured author and auditor families were checked. |
+| *"Verify the running app/CLI end-to-end and save a checksum"* | Runs `anti-slop verify` on a trusted recipe, checks its HTTP, CLI, file or metric outputs, and saves a SHA-256 checksum in `.anti-slop/last-verify.json`. [Recipe guide](docs/verify-recipes.md) |
 | *"Check whether our tests actually catch bugs in this diff"* | Runs `anti-slop mutate`, injects bugs strictly on changed Python or JS/TS lines inside an isolated temp copy, and lists any surviving mutants. |
-| *"Capture this slop pattern and propose a guard"* | Checks curated optional packs first, drafts a bad example + valid look-alike + narrowest check, runs 3-way verification (`anti-slop learn`), and **stops for your explicit approval**. |
+| *"Capture this slop pattern and propose a guard"* | Checks curated optional packs first, drafts a bad example + valid look-alike + narrowest check, runs 3-way verification (`anti-slop learn`), and presents the candidate for review before you run the approval command. |
 | *"Mine recent commits and hook logs for recurring slop"* | Runs read-only `anti-slop learn mine`, checks opt-in hook logs (`.anti-slop/telemetry.jsonl`, zero code snippets) and recent git history, and brings a verified shortlist or retirement candidates to you. |
 
 <details>
 <summary>Add to GitHub Actions or <code>pre-commit</code></summary>
 
-**GitHub Actions** ([action.yml](action.yml)):
+The example uses the released `v0.9.0` Action. For the base-ref policy checks described here, pin the Action to a reviewed commit containing the hardening changes. Fetch the full history so it can resolve the base. [Action definition](action.yml)
 
 ```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+    persist-credentials: false
 - uses: jremick/anti-slop@v0.9.0
   with:
     allow-test-edit: "true"
@@ -164,8 +153,8 @@ repos:
 
 ```bash
 anti-slop review [--markdown|--json] [--fail-on-warning]             # Plain-English shortcut + structural + learned review
-anti-slop audit --spec-file <spec> [--summary-file <pr>|--print-prompt] # Clean-room cross-family spec-fidelity diff audit
-anti-slop verify [--recipe .anti-slop/verify.json|--check-receipt]   # Live E2E service/HTTP/CLI/metric checks + SHA-256 receipts
+anti-slop audit --spec-file <spec> [--summary-file <pr>|--print-prompt] # Compare a diff against a specification
+anti-slop verify [--recipe .anti-slop/verify.json|--check-checksum]   # Live E2E service/HTTP/CLI/metric checks + a SHA-256 checksum
 anti-slop diff --diff - --no-budget [--exclude <glob>] [--protect-path <glob>] # Fast blocking diff, protected-path, and prose gate
 anti-slop mutate --test-cmd "pytest -q" [--base origin/main]         # Isolated diff-scoped Python & JS/TS mutation testing
 anti-slop learn <capture|propose|verify|approve|retire|library|mine> # Verified self-learning, packs, and pattern/churn mining
@@ -182,34 +171,36 @@ All 8 direct `anti-slop-*` console scripts remain installed in `pyproject.toml` 
 
 ## What It Catches
 
-Checks sit beside your existing linters (`ruff`, `eslint`, `mypy`, `tsc`) and SAST tools (`Semgrep`, `CodeQL`) rather than replacing them:
+Run the checks alongside your existing linter, type checker, and security scanner.
 
-- **Blocked automatically (objective shortcuts & contract locks):** skipped or waived tests, unauthorized edits to test files, unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or broken repo paths in Markdown docs.
-- **Flagged in plain English (compounding structural & architectural risks):** assertion-free or over-mocked test theater, silent fallback defaults hiding failures or missing secrets, variable-renamed copy-paste blocks, dead compatibility shims, newly added commented-out code traps (while keeping short 1-2 line `# INVARIANT:` notes), growing monolithic functions/files, unrequested cross-module sprawl, runtime circular imports, single-implementation wrappers, and scattered raw env-var reads.
-- **Clean-room cross-family spec auditing & real verification:** Enforce `auditor_provider != author_provider` (`anti-slop audit`) to catch unrequested policy rules, dropped requirements, or hardcoded capacity caps, and rank proof in three tiers: **1. Live end-to-end app/CLI/metric checks with receipts** (`anti-slop verify`) > **2. Behavioral tests backed by diff-scoped Python & JS/TS mutation** (`anti-slop mutate`) > **3. Same-turn heavily mocked unit tests**.
-- **Small default core + curated opt-in packs:** Keeps the default core lean (`16` blocking diff checks, `11` structural/architectural checks, and a `298`-word core standard) while documenting `6` opt-in rule packs and `6` deliberately excluded anti-patterns (such as blanket "delete all comments" and statistical AI-text detectors) in the [Optional Rule Library](library/README.md).
+- **Diff checks** flag skipped or waived tests, unauthorized edits to test files, unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or broken repo paths in Markdown docs.
+- **Review warnings** flag assertion-free or over-mocked test theater, silent fallback defaults hiding failures or missing secrets, newly duplicated blocks, dead compatibility shims, newly added commented-out code traps (while keeping short 1-2 line `# INVARIANT:` notes), and functions or files that cross a size threshold. Other checks cover unrequested cross-module sprawl, runtime circular imports, single-implementation wrappers, and scattered raw env-var reads.
+- **Spec audits** compare a patch and its summary to the supplied requirements. Check the findings against their cited lines.
+- **Optional rule packs** add project-specific checks. The core standard is 298 words. The library lists six packs, examples they match, and intentional exclusions. [Rule library](library/README.md)
 
 Full rule IDs, valid neighbouring cases, and linter comparisons live in [gates/README.md](gates/README.md) and [docs/ai-era-rules.md](docs/ai-era-rules.md).
 
 ---
 
-## Credibility Behind the Work & Current Limits
+## Experience on upstream commits
 
-### What backs these claims today
+In a retrospective check on 150 merged commits from urllib3, tomlkit and Hono, the diff gate would have blocked 14 commits with 29 findings. The report classified one as a true positive, four as intentional or debatable, and 24 as upstream suppressions that lacked this project's required written reason. After two in-sample parser fixes, the report classified zero of the 29 remaining findings as parser errors. It evaluated diff mode with test edits allowed and size budgets disabled. Whole-file pre-commit behavior and missed bugs were outside its scope. [OSS audit methods and counts](gates/README.md#real-world-oss-precision-audit)
 
-- **Re-checkable public benchmarks (`360` runs):** Seven isolated `n = 3` public datasets across 4 frontier models, with mechanical graders, raw transcripts, and verification scripts committed under [results/README.md](results/README.md) and [benchmarks/README.md](benchmarks/README.md).
-- **Live-verified research citations (`42` papers and studies):** Every external claim in [docs/evidence.md](docs/evidence.md) and [docs/ai-era-rules.md](docs/ai-era-rules.md) is date-stamped and verified directly against arXiv metadata, publisher records, and upstream pages.
-- **Real OSS precision audits (`150` commits across `urllib3`, `tomlkit`, and `hono`):** `0` false positives on architectural detectors (`ARCH-*`) and commented-out code (`7/7` real runtime circular imports caught in `hono` HEAD), `96.7%` clean pass rate on non-size structural rules, and `0` parser false positives on blocking diff checks ([gates/README.md](gates/README.md#real-world-oss-precision-audit)).
-- **Auditable zero-dependency verification:** Run `python3 -B scripts/check.py` locally (Python 3.11+, plus Node 24+ for JS/TS mutation tests, zero network calls) to validate all `30` cases, `11` pilot manifests, `360` run records, the rule library catalog, and all `228` tests.
+The separate **M1 feasibility pilot** replayed ten historical regressions and five controls across six libraries. With the original engine (`469f6927`), review or hook findings identified none of the ten recorded defect mechanisms. All five controls received review warnings. These cases were selected for fast, reproducible replay. The frozen manifests, upstream commands, and per-case observations are available for inspection. [Selection protocol](benchmarks/realworld/PROTOCOL.md) · [Original pilot report](benchmarks/realworld/m1-pilot-report.json)
 
-### What still needs stronger proof (roadmap toward `v1.0`)
+## Threat Model & Known Bypasses
 
-`0.9.0` is an active pre-v1 release. Here is what is not proven yet and what we are planning next:
+Anti-slop provides **guardrails for cooperative coding agents**. A local user or process with the agent's filesystem and execution permissions can change the hook installation, Git state, environment, tests, or workflow. An adversarial sandbox requires independent process and filesystem isolation.
 
-1. **Larger, messier multi-service repositories:** Current multi-turn and comment suites (`90–450` lines, single-app, `n = 3`) confirm consistency on focused Python and TypeScript apps, not yet on multi-thousand-line bundled monorepos or cross-repo context rot where invariants cannot be inferred from local code alone.
-2. **Untriggered candidate detectors:** Architectural checks (`ARCH-*`) and `STRUCT-SILENT-FALLBACK` passed the 150-commit OSS precision audit with `0` false positives, but did not trigger yet during live AI evolution runs; they stay labeled as candidates for causal lift until proven on larger multi-module builds.
-3. **Closed-loop mutation & harder TypeScript attribution:** The lone gated Python miss (`60%` mutation kill) occurred because `anti-slop mutate` was not wired into the automatic edit-and-fix loop yet. On TypeScript `EV2`, two models already hit `3/3` at baseline and Opus improved `1/3 -> 3/3` with `0` post-stage repair turns, so harder TypeScript scenarios are needed to separate upfront gate awareness from mid-turn repairs.
-4. **UI verification, more languages, and automated re-evaluation:** Next priorities include a headless browser/Playwright adapter for `anti-slop verify`, Go and Rust multi-turn suites, PyPI publishing (`uvx anti-slop` without a git URL), and scheduled cross-model re-evaluations (`scripts/eval_cycle.py`, [docs/continuous-evals.md](docs/continuous-evals.md)) to onboard new frontier models and retire rules they outgrow.
+| Boundary | What to account for |
+| --- | --- |
+| Hook coverage | Pre-edit hooks cover the editing tools supported by the harness. Shell writes can occur before the Stop check. Stop compares the final diff to the session baseline and includes non-ignored untracked files. Ignored files, transient actions, and side effects outside the repository can escape that diff. The harness can suppress a repeated Stop to break a loop. |
+| Policy and overrides | The hardened Action reads lock and rule policy from a resolved base ref. Keep the required check, workflow, ref, and action code under trusted control. The local benchmark flag and explicit allow options are operator inputs. Anyone controlling the invocation can change them. |
+| Verification | Run only trusted recipes and test commands. Recipe strings execute in a shell with the caller’s access. A stale listener can answer a readiness check. Service cleanup can be interrupted, and non-finite JSON numbers can evade numeric bounds. The saved checksum covers the recorded result and Git-state fingerprint. A writer can recompute it, and ignored inputs can change independently. Re-run the intended recipe in a controlled environment for a release decision. |
+| Mutation | The engine writes mutants to a temporary copy. The test command still runs with the caller’s OS permissions. Use a disposable, least-privileged runner for unfamiliar code. |
+| Audits and learned rules | A diff, spec, or PR summary can contain misleading instructions. A live auditor CLI runs with its own tools and environment. A claimed author identity, provider label, or `learn approve --by` name is unauthenticated. Manual responses, custom commands, unknown authors, and provider overrides report `enforcement="not_enforced"`. Protect approved policy in a separately reviewed base branch. |
+
+See the security policy for the supported release line and private reporting channel. [Security policy](SECURITY.md)
 
 ---
 
@@ -218,7 +209,7 @@ Full rule IDs, valid neighbouring cases, and linter comparisons live in [gates/R
 | Topic | Document |
 |---|---|
 | Agent workflow skill & hook setup | [skills/anti-slop/SKILL.md](skills/anti-slop/SKILL.md) · [gates/hooks/README.md](gates/hooks/README.md) |
-| Live E2E verification recipes & receipts | [docs/verify-recipes.md](docs/verify-recipes.md) |
+| Live E2E verification recipes & checksums | [docs/verify-recipes.md](docs/verify-recipes.md) |
 | AI-era coding rules, verdicts & pre-AI anti-patterns | [docs/ai-era-rules.md](docs/ai-era-rules.md) |
 | Default core vs. 6 opt-in packs vs. 6 excluded rules | [library/README.md](library/README.md) |
 | Continuous slop mining & new-model eval loop | [docs/continuous-evals.md](docs/continuous-evals.md) |

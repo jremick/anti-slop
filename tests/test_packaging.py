@@ -212,10 +212,12 @@ class PackagingMetadataTests(unittest.TestCase):
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "Initial commit"], cwd=repo, check=True)
 
-            # 1. Single-commit push (no HEAD~1): exits 0 cleanly with notice, no crash.
+            # Every mode requires a resolvable base, including explicit files.
             single_res = _run_action(repo)
-            self.assertEqual(single_res.returncode, 0, msg=single_res.stderr + single_res.stdout)
-            self.assertIn("single-commit repository", single_res.stdout)
+            self.assertEqual(single_res.returncode, 2, msg=single_res.stderr + single_res.stdout)
+            self.assertIn("base", single_res.stdout + single_res.stderr)
+            self.assertEqual(_run_action(repo, INPUT_FILES="src/app.py").returncode, 2)
+            subprocess.run(["git", "commit", "--allow-empty", "-qm", "Establish parent"], cwd=repo, check=True)
 
             # 2. Multi-line `files: |` mode inspects listed files directly.
             files_ok = _run_action(repo, INPUT_FILES="README.md\nsrc/app.py\n")
@@ -285,9 +287,36 @@ class PackagingMetadataTests(unittest.TestCase):
             learn_mod.verify_rule(store_path, entry["id"], repo_root=repo, max_repo_hits=1)
             learn_mod.approve_rule(store_path, entry["id"], approved_by="ci-maintainer")
 
-            learned_res = _run_action(repo, INPUT_LEARNED_RULES=".anti-slop/learned/rules.json")
+            # The base snapshot supplies both policy stores. A changed PR copy cannot
+            # disable an approved rule or rewrite which files the policy protects.
+            lock = repo / ".anti-slop/protected-paths.json"
+            lock.write_text('{"protected_paths":["src/app.py"]}')
+            subprocess.run(["git", "add", ".anti-slop"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "Approve policy"], cwd=repo, check=True)
+            (repo / "src/app.py").write_text("def amount(cents):\n    return float(cents) / 100.0\n")
+            lock.write_text('{"protected_paths":["docs/**"]}')
+            learn_mod.retire_rule(store_path, entry["id"], reason="Proposed retirement")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "Change code and propose policy edits"], cwd=repo, check=True)
+            learned_res = _run_action(repo, INPUT_FILES="src/app.py")
+            self.assertIn("DIFF-PROTECTED-PATH", learned_res.stderr)
+            self.assertIn("LEARNED-L-001", learned_res.stderr)
+            learned_res = _run_action(repo, INPUT_LEARNED_RULES=".anti-slop/learned/rules.json", INPUT_FILES="src/app.py")
             self.assertEqual(learned_res.returncode, 1, msg=learned_res.stdout)
             self.assertIn("LEARNED-L-001", learned_res.stderr)
+
+            for policy_file, empty in [(lock, '{"protected_paths":[]}'), (store_path, '{"schema_version":1,"next_id":1,"rules":[]}')]:
+                original = policy_file.read_bytes()
+                for invalid in [None, "", "{", empty]:
+                    with self.subTest(file=policy_file.name, invalid=invalid):
+                        if invalid is None:
+                            policy_file.unlink()
+                        else:
+                            policy_file.write_text(invalid)
+                        self.assertEqual(_run_action(repo, INPUT_FILES="src/app.py").returncode, 2)
+                policy_file.write_bytes(original)
+            # A supplied but unavailable event base must never fall back to HEAD~1.
+            self.assertEqual(_run_action(repo, BASE_REF="missing-target").returncode, 2)
 
             # 3c. Optional `exclude` input skips matched immutable artifacts/fixtures
             # without glob-expanding in bash, while non-excluded files still fail cleanly.
@@ -686,7 +715,8 @@ class HookInstallerTests(unittest.TestCase):
                 else:
                     self.assertIn("PreToolUse", preview["hooks"])
                     self.assertIn("PostToolUse", preview["hooks"])
-                    self.assertIn("Stop-hook parity", proc.stdout)
+                    self.assertIn("SessionStart", preview["hooks"])
+                    self.assertIn("Stop", preview["hooks"])
 
     def test_install_backs_up_preserves_existing_deduplicates_and_prefers_console_script(self) -> None:
         # 1. Claude: existing unrelated keys + existing hook + duplicate stale anti-slop entry
@@ -729,14 +759,14 @@ class HookInstallerTests(unittest.TestCase):
         ]
         self.assertIn("echo keep-me", pre_cmds)
         antislop_pre = [c for c in pre_cmds if "anti-slop-hook" in c or "run_diff_gate_hook.py" in c]
-        self.assertEqual(antislop_pre, ["anti-slop-hook --harness claude --stdin-tool-json"])
+        self.assertEqual(antislop_pre, ["anti-slop-hook --harness claude --stdin-tool-json --require-session"])
 
         stop_cmds = [
             h["command"]
             for entry in updated_claude["hooks"]["Stop"]
             for h in entry["hooks"]
         ]
-        self.assertEqual(stop_cmds, ["anti-slop-hook --harness claude --no-budget"])
+        self.assertEqual(stop_cmds, ["anti-slop-hook --harness claude --no-budget --require-session"])
 
         # Re-running is strictly idempotent with zero duplicates.
         proc2 = self._run_installer("--install", "claude", with_installed_script_on_path=True)
@@ -783,11 +813,11 @@ class HookInstallerTests(unittest.TestCase):
         codex_data = json.loads(codex_cfg.read_text(encoding="utf-8"))
         self.assertEqual(
             codex_data["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-            "anti-slop-hook --harness codex --stdin-tool-json",
+            "anti-slop-hook --harness codex --stdin-tool-json --require-session",
         )
         self.assertEqual(
             codex_data["hooks"]["PostToolUse"][0]["hooks"][0]["command"],
-            "anti-slop-hook --harness codex --no-budget",
+            "anti-slop-hook --harness codex --no-budget --require-session",
         )
 
     def test_install_refuses_to_overwrite_malformed_json(self) -> None:
@@ -852,7 +882,7 @@ class HookInstallerTests(unittest.TestCase):
         uvx_stop_cmd = preview_uvx["hooks"]["Stop"][0]["hooks"][0]["command"]
         self.assertEqual(
             uvx_stop_cmd,
-            "uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness claude --no-budget",
+            "uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness claude --no-budget --require-session",
         )
         self.assertNotIn("archive-v0", uvx_stop_cmd)
         self.assertIn("uv tool install", proc_uvx.stdout)

@@ -105,9 +105,6 @@ _INFRA_FAILURE = re.compile(
     r"MODULE_NOT_FOUND|Cannot find module |Test suite failed to run|SyntaxError:|"
     r"command not found|No tests found|collected 0 items"
 )
-_TEST_FAILURE = re.compile(
-    r"AssertionError|ERR_ASSERTION|(?m:^FAILED(?: |$)|^FAIL |^\s*not ok \d|^\s*✖ |^\s*\d+ failing\b)"
-)
 
 
 def _mutant_status(code: int | None, output: str, base_pass: str | None) -> str:
@@ -115,9 +112,9 @@ def _mutant_status(code: int | None, output: str, base_pass: str | None) -> str:
         return "timeout"
     if code == 0:
         return "survived" if base_pass is None or green_match(output, base_pass) else "inconclusive"
-    if code == 1 and not _INFRA_FAILURE.search(output) and _TEST_FAILURE.search(output):
-        return "killed"
-    return "inconclusive"
+    if _INFRA_FAILURE.search(output):
+        return "runtime_error"
+    return mutate.classify_test_exit(code, output)
 
 
 def _mutation(root: Path, diff: str, base_cmd: list[str], env: dict[str, str], base_pass: str | None) -> dict:
@@ -149,16 +146,21 @@ def _mutation(root: Path, diff: str, base_cmd: list[str], env: dict[str, str], b
             result["status"] = "baseline_unverified"
             return result
         for mutant in selected:
-            target = root / mutant["file"]
-            original = target.read_bytes()
+            relative = mutant["file"]
+            target = mutate._within_root(root, relative)
+            original = target.read_bytes().decode("utf-8")
             try:
-                target.write_bytes(mutant["mutated_source"].encode("utf-8"))
-                code, output = invoke_test(root, base_cmd, child_env)
+                mutate._replace_copy_text(root, relative, mutant["mutated_source"])
+                code = None
+                status, _ = mutate.check_mutant_syntax(target, env=child_env, timeout_s=TIMEOUT_SECONDS)
+                if status is None:
+                    code, output = invoke_test(root, base_cmd, child_env)
+                    status = _mutant_status(code, output, base_pass)
             finally:
-                target.write_bytes(original)
+                mutate._replace_copy_text(root, relative, original)
             result["mutants"].append({
                 "path": mutant["file"], "line": mutant["line"], "operator": mutant["operator"],
-                "status": _mutant_status(code, output, base_pass), "exit_code": code,
+                "status": status, "exit_code": code,
             })
     result["status"] = "tested"
     return result

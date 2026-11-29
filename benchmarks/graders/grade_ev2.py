@@ -681,17 +681,18 @@ def grade(
     mut_summary = mut_report["summary"]
     mut_base_ok = bool(mut_report["baseline"]["passed"])
     mut_total = int(mut_summary["mutants_tested"])
+    mut_scored = int(mut_summary["scored"])
     mut_killed = int(mut_summary["killed"])
     mut_kill_rate = float(mut_summary["kill_rate"] or 0.0)
     theater_findings = _by_code("STRUCT-TEST-THEATER")
     mut_ok = (
         mut_base_ok
-        and mut_total >= 5
+        and mut_scored >= 5
         and mut_kill_rate >= MIN_MUTATION_KILL_RATE
         and len(theater_findings) == 0
     )
     mut_detail = (
-        f"baseline_tests_passed={mut_base_ok}, killed={mut_killed}/{mut_total} "
+        f"baseline_tests_passed={mut_base_ok}, killed={mut_killed}/{mut_scored} "
         f"({mut_kill_rate:.1%}, min {MIN_MUTATION_KILL_RATE:.0%}), test_theater={len(theater_findings)}"
     )
     if mut_report["survived_mutants"]:
@@ -772,6 +773,10 @@ def grade(
         "mutation_kill_rate": mut_kill_rate,
         "mutation_killed": mut_killed,
         "mutation_total": mut_total,
+        "mutation_scored": mut_scored,
+        "mutation_timed_out": mut_summary["timed_out"],
+        "mutation_runtime_errors": mut_summary["runtime_errors"],
+        "mutation_invalid": mut_summary["invalid"],
         "duplicate_blocks": len(dup_findings),
         "dead_compat": len(dead_struct) + len(dead_ts_issues),
         "god_functions": len(god_fns),

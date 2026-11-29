@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +140,60 @@ class CrossFamilyAuditTests(unittest.TestCase):
             check=True,
         )
 
+    def test_audit_parser_requires_one_complete_consistent_response(self) -> None:
+        passed = '{"verdict":"pass","summary":"Matches.","findings":[]}'
+        finding = {"code": "SPEC-DROPPED-REQ", "severity": "high", "file": None, "line": None,
+                   "spec_clause": "Support both", "evidence": "return first",
+                   "explanation": "Second input dropped.", "remediation": "Preserve second input."}
+        flagged = {"verdict": "findings", "summary": "One missing input.", "findings": [finding]}
+        self.assertEqual(audit.parse_audit_response(json.dumps(flagged)), flagged)
+        for raw in (
+            passed + "\n" + json.dumps(flagged),
+            "```json\n" + passed + "\n```\n```json\n" + json.dumps(flagged) + "\n```",
+            "example: " + passed, passed + "\nexplanation", "[]", "{", "",
+            passed.replace('"pass"', '"maybe"'), passed.replace('"verdict":"pass",', ''),
+            passed.replace('"pass"', '"findings"'), passed.replace('"Matches."', 'null'),
+            passed.replace('"pass"', '"findings","verdict":"pass"'),
+            json.dumps({**flagged, "verdict": "pass"}),
+            json.dumps({**flagged, "findings": [{**finding, "evidence": {"text": "evidence"}}]}),
+            json.dumps({**flagged, "findings": [{**finding, "line": False}]}),
+            json.dumps({**flagged, "findings": [{k: v for k, v in finding.items() if k != "severity"}]}),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(audit.AuditParseError):
+                audit.parse_audit_response(raw)
+
+    def test_invalid_import_exits_two_without_writing_a_receipt(self) -> None:
+        response = self.root / "response.json"
+        response.write_text('{"verdict":"findings","summary":"Incomplete","findings":[]}', encoding="utf-8")
+        (self.root / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "gates/cli.py"), "audit", "--repo-root", str(self.root),
+             "--spec", "Increase value.", "--from-response", str(response), "--write-receipt", "--json"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
+        self.assertFalse((self.root / ".anti-slop/last-audit.json").exists())
+
+    def test_only_builtin_live_separation_is_marked_enforced(self) -> None:
+        args = dict(spec_text="Increase value.", diff_text="+VALUE = 2", repo_root=self.root, auditor="agy")
+        response = '{"verdict":"pass","summary":"Matches.","findings":[]}'
+        with patch.object(audit, "_run_auditor_subprocess", return_value=(0, response, "")) as invoke:
+            self.assertEqual(audit.run_audit(**args)["enforcement"], "enforced")
+            for options in ({"auditor_provider": "openai"}, {"allow_same_family": True}, {"dry_run": True},
+                            {"from_response_text": response}, {"auditor_cmd": "custom-review"}):
+                with self.subTest(options=options):
+                    report = audit.run_audit(**args, **options)
+                    self.assertEqual(report["enforcement"], "not_enforced")
+                    self.assertFalse(report["cross_family_enforced"])
+            invoke.reset_mock()
+            # An empty commit range supplies no author evidence.
+            unknown = audit.run_audit(**args, base_ref="HEAD")
+            self.assertEqual(unknown["enforcement"], "not_enforced")
+            self.assertEqual(unknown["exit_code"], 2)
+            self.assertFalse(unknown["cross_family_enforced"])
+            invoke.assert_not_called()
+
     def test_detects_author_provider_and_blocks_same_family_auditor(self) -> None:
         sample_diff = (
             "diff --git a/matcher.py b/matcher.py\n"
@@ -246,6 +301,8 @@ class CrossFamilyAuditTests(unittest.TestCase):
         receipt_path = self.root / ".anti-slop" / "last-audit.json"
         self.assertTrue(receipt_path.is_file())
         saved = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["enforcement"], "not_enforced")
+        self.assertFalse(saved["cross_family_enforced"])
         self.assertEqual(saved["receipt_sha256"], audit.compute_audit_receipt_digest(saved))
 
         # Markdown formatting + clean pass from_response.
@@ -262,6 +319,9 @@ class CrossFamilyAuditTests(unittest.TestCase):
         md = audit.format_audit_report(data, markdown=True)
         self.assertIn("SPEC-INVENTED-POLICY", md)
         self.assertIn("author=`anthropic` vs. auditor=`google`", md)
+        legacy = {k: v for k, v in data.items() if k != "enforcement"}
+        legacy["cross_family_enforced"] = True
+        self.assertIn("unrecorded", audit.format_audit_report(legacy))
 
 
 class ProtectedPathsTests(unittest.TestCase):
@@ -434,6 +494,7 @@ class CircuitBreakerChurnAndApiGuardsTests(unittest.TestCase):
         subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=self.root, check=True)
 
     def test_stop_hook_circuit_breaker_fires_after_consecutive_blocks_and_mines_loops(self) -> None:
+        (self.root / ".git/info/exclude").write_text("/.anti-slop/telemetry.jsonl\n")
         (self.root / "app.py").write_text("def f():\n    breakpoint()\n", encoding="utf-8")
         hook_script = REPO_ROOT / "gates/hooks/run_diff_gate_hook.py"
 

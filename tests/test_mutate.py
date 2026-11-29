@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -40,21 +43,13 @@ def _init_git_repo(root: Path) -> None:
 
 
 def _node_supports_native_ts() -> bool:
-    """Return True when `node` >= 22.6 is available on PATH for native TS execution."""
+    """Check the Node parser used for TypeScript mutation testing."""
     try:
-        proc = subprocess.run(["node", "--version"], capture_output=True, text=True, check=False)
+        proc = subprocess.run(["node", "-e", "require('node:module').stripTypeScriptTypes('const x:number=1')"],
+                              capture_output=True, check=False)
     except OSError:
         return False
-    if proc.returncode != 0:
-        return False
-    raw = proc.stdout.strip().lstrip("v")
-    parts = raw.split(".")
-    try:
-        major = int(parts[0])
-        minor = int(parts[1]) if len(parts) > 1 else 0
-    except ValueError:
-        return False
-    return (major, minor) >= (22, 6)
+    return proc.returncode == 0
 
 
 class MutateUnitTests(unittest.TestCase):
@@ -308,9 +303,9 @@ class MutateIntegrationCliTests(unittest.TestCase):
         self.assertFalse(data["baseline"]["passed"])
         self.assertIn("Baseline tests failed", data["baseline"]["error"])
 
-    def test_zero_mutable_changed_lines_exits_0_and_files_line_range_works(self) -> None:
+    def test_zero_mutable_changed_lines_exits_3_and_files_line_range_works(self) -> None:
         self._write_sample_repo(strong_tests=True)
-        # Diff touching only README.md -> 0 mutable Python lines -> exit 0.
+        # A docs-only diff must distinguish no samples from a passing gate.
         docs_diff = (
             "diff --git a/README.md b/README.md\n"
             "--- /dev/null\n"
@@ -322,7 +317,7 @@ class MutateIntegrationCliTests(unittest.TestCase):
             [
                 sys.executable, "-B", str(MUTATE_SCRIPT),
                 "--repo-root", str(self.root),
-                "--diff", "-",
+                "--diff", "-", "--test-cmd", "unavailable-harness",
                 "--json",
             ],
             input=docs_diff,
@@ -330,9 +325,10 @@ class MutateIntegrationCliTests(unittest.TestCase):
             text=True,
             check=False,
         )
-        self.assertEqual(proc_zero.returncode, 0, msg=proc_zero.stdout + proc_zero.stderr)
+        self.assertEqual(proc_zero.returncode, 3, msg=proc_zero.stdout + proc_zero.stderr)
         zdata = json.loads(proc_zero.stdout)
-        self.assertTrue(zdata["ok"])
+        self.assertFalse(zdata["ok"])
+        self.assertIsNone(zdata["baseline"]["passed"])
         self.assertEqual(zdata["summary"]["mutants_tested"], 0)
         self.assertIsNone(zdata["summary"]["kill_rate"])
 
@@ -357,47 +353,123 @@ class MutateIntegrationCliTests(unittest.TestCase):
         self.assertLessEqual(fdata["summary"]["mutants_tested"], 4)
         self.assertTrue(all(6 <= m["line"] <= 15 for m in fdata["killed_mutants"]))
 
-    def test_mutant_timeout_counts_as_killed_and_timed_out(self) -> None:
-        (self.root / "loopmod.py").write_text(
-            "def count_down(n):\n"
-            "    total = 0\n"
-            "    while n > 0:\n"
-            "        total += 1\n"
-            "        n -= 1\n"
-            "    return total\n",
-            encoding="utf-8",
+    def test_timeout_and_runtime_error_do_not_count_as_kills(self) -> None:
+        (self.root / "sample.py").write_text("value = 1\n")
+        for action, status in (
+            ("import time; time.sleep(5)", "timed_out"),
+            ("raise RuntimeError('fixture failure')", "runtime_errors"),
+            ("raise SystemExit(2)", "runtime_errors"),
+        ):
+            with self.subTest(action=action):
+                result = mutate.run_diff_mutation(
+                    self.root, {"sample.py": None},
+                    test_cmd=[sys.executable, "-c", "from sample import value\nif value != 1: " + action],
+                    timeout_s=0.5, min_kill_rate=0,
+                )
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["exit_code"], 2)
+                self.assertEqual(result["summary"][status], 1)
+                self.assertEqual(result["summary"]["killed"], 0)
+                self.assertEqual(result["summary"]["scored"], 0)
+                self.assertIsNone(result["summary"]["kill_rate"])
+                self.assertNotIn("were killed", mutate.format_mutation_report(result))
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
+    def test_timeout_stops_descendant_test_workers(self) -> None:
+        child = ("import time; from pathlib import Path; Path('ready').touch(); "
+                 "time.sleep(0.9); Path('late').touch()")
+        launcher = ("import subprocess, sys, time; "
+                    f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(5)")
+        status, _ = mutate.run_mutant_command([sys.executable, "-c", launcher],
+                                              self.root, dict(os.environ), timeout_s=0.5)
+        self.assertEqual(status, "timeout")
+        self.assertTrue((self.root / "ready").exists())
+        time.sleep(0.7)
+        self.assertFalse((self.root / "late").exists())
+
+    def test_internal_absolute_symlink_cannot_write_back_to_original(self) -> None:
+        (self.root / "lib").mkdir()
+        source = self.root / "lib" / "sample.py"
+        original = "value = 1\n"
+        source.write_text(original)
+        (self.root / "pkg").symlink_to(source.parent.resolve(), target_is_directory=True)
+        # Observe both aliases in the copy and sample the real file before restoration.
+        probe = (
+            f"from pathlib import Path; import sys; p = Path({str(source)!r})\n"
+            f"if p.read_text() != {original!r}: raise RuntimeError('touched original')\n"
+            "from lib.sample import value\nassert value == 1"
         )
-        (self.root / "test_loop.py").write_text(
-            "import unittest\nfrom loopmod import count_down\n\n"
-            "class LoopTests(unittest.TestCase):\n"
-            "    def test_count(self):\n"
-            "        self.assertEqual(count_down(3), 3)\n",
-            encoding="utf-8",
-        )
-        # Mutating `while n > 0:` -> `while not (n > 0):` or `n -= 1` -> `n` boundary causes quick kill or timeout;
-        # specifically `while n > 0:` -> `while n >= 0:` loops infinitely on `n == 0`? No, n goes -1.
-        # Mutating `n > 0` with `n = n - 1` -> `n = n + 1` (line 5) causes infinite loop!
-        (self.root / "loopmod.py").write_text(
-            "def count_down(n):\n"
-            "    total = 0\n"
-            "    while n > 0:\n"
-            "        total = total + 1\n"
-            "        n = n - 1\n"
-            "    return total\n",
-            encoding="utf-8",
-        )
-        res = mutate.run_diff_mutation(
-            self.root,
-            {"loopmod.py": {5}},
-            test_cmd=[sys.executable, "-B", "-m", "unittest", "discover"],
-            max_mutants=4,
-            timeout_s=0.4,
-            min_kill_rate=0.5,
-            mode="files",
-        )
-        self.assertTrue(res["ok"], msg=res)
-        self.assertGreaterEqual(res["summary"]["timed_out"], 1)
-        self.assertEqual(res["summary"]["survived"], 0)
+        report = mutate.run_diff_mutation(self.root, {"pkg/sample.py": None},
+                                          test_cmd=[sys.executable, "-c", probe])
+        self.assertEqual(report["summary"]["killed"], 1)
+        self.assertEqual(source.read_text(), original)
+
+    def test_unrelated_external_directory_link_is_excluded_from_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            (self.root / "external").symlink_to(other, target_is_directory=True)
+            (self.root / "sample.py").write_text("value = 1\n")
+            report = mutate.run_diff_mutation(
+                self.root, {"sample.py": None},
+                test_cmd=[sys.executable, "-c", "from pathlib import Path; assert not Path('external').exists()"],
+            )
+            self.assertTrue(report["baseline"]["passed"])
+
+    def test_copy_restore_rechecks_parent_and_does_not_write_through_hardlinks(self) -> None:
+        pkg = self.root / "pkg"
+        pkg.mkdir()
+        (pkg / "sample.py").write_text("value = 1\n")
+        with tempfile.TemporaryDirectory() as other:
+            marker = Path(other) / "sample.py"
+            marker.write_text("unchanged")
+            preamble = "from pathlib import Path; import os; from pkg.sample import value\nif value != 1: "
+            swap = f"Path('pkg').rename('old'); Path('pkg').symlink_to({other!r}, target_is_directory=True)"
+            with self.assertRaises(ValueError):
+                mutate.run_diff_mutation(self.root, {"pkg/sample.py": None},
+                                         test_cmd=[sys.executable, "-c", preamble + swap])
+            self.assertEqual(marker.read_text(), "unchanged")
+            link = f"Path('pkg/sample.py').unlink(); os.link({str(marker)!r}, 'pkg/sample.py')"
+            result = mutate.run_diff_mutation(self.root, {"pkg/sample.py": None},
+                                              test_cmd=[sys.executable, "-c", preamble + link])
+            self.assertEqual(result["summary"]["survived"], 1)
+            self.assertEqual(marker.read_text(), "unchanged")
+
+    def test_path_target_must_be_contained_before_read_and_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            external = Path(other) / "outside.py"
+            external.write_text("value = 1\n")
+            (self.root / "alias.py").symlink_to(external)
+            for target in (str(external.resolve()), "../outside.py", "alias.py"):
+                with self.subTest(target=target), self.assertRaises(ValueError):
+                    mutate.run_diff_mutation(self.root, {target: None}, test_cmd=[sys.executable, "-V"])
+            self.assertEqual(external.read_text(), "value = 1\n")
+
+    def test_restore_rechecks_mutant_target_after_test_command(self) -> None:
+        with tempfile.TemporaryDirectory() as other:
+            source = self.root / "sample.py"
+            source.write_text("value = 1\n")
+            external = Path(other) / "marker"
+            external.write_text("untouched")
+            probe = (
+                "from pathlib import Path; from sample import value; p=Path('sample.py')\n"
+                f"if value != 1: p.unlink(); p.symlink_to({str(external)!r})"
+            )
+            with self.assertRaises(ValueError):
+                mutate.run_diff_mutation(self.root, {"sample.py": None}, test_cmd=[sys.executable, "-c", probe])
+            self.assertEqual(external.read_text(), "untouched")
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node for syntax validation")
+    def test_invalid_js_and_typescript_mutants_are_excluded_before_test_execution(self) -> None:
+        targets = ["source.js"]
+        if _node_supports_native_ts():
+            targets.append("source.ts")
+        for name in targets:
+            with self.subTest(name=name):
+                (self.root / name).write_text("function* run(other) {\n  yield * other();\n}\n")
+                result = mutate.run_diff_mutation(self.root, {name: {2}}, test_cmd=[sys.executable, "-V"])
+                self.assertEqual(result["summary"]["invalid"], 1)
+                self.assertEqual(result["summary"]["scored"], 0)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["summary"]["survived"], 0)
 
 
 class MutateJsTsTests(unittest.TestCase):

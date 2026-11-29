@@ -1,40 +1,24 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Supported versions
 
-Security fixes are maintained on the latest `0.6.x` release line and `main`. Earlier pre-public development tags (`< 0.6.0`) are unsupported.
+Report security defects affecting `main` or the current `0.9.x` release line. Earlier development releases are unsupported. The v1 hardening changes described on this development branch are unreleased.
 
-| Version | Supported |
-| :--- | :--- |
-| `0.6.x` | Yes |
-| `< 0.6.0` | No |
+## Report a vulnerability
 
-## Reporting a Vulnerability
+Send the affected version or commit, entry point, observed behavior and impact through GitHub’s private reporting channel. Include a minimal sanitized example if available. Keep credentials and private source out of the report. Expect an initial acknowledgment within 72 hours and a triage update within seven days. [Report privately](https://github.com/jremick/anti-slop/security/advisories/new)
 
-Do **not** open a public GitHub issue for an undisclosed security vulnerability.
+## Security boundaries
 
-Report vulnerabilities privately through GitHub Security Advisories:
+Anti-slop checks repository changes made by cooperative agents. The host OS, Git base ref, required CI workflow, installed Action and hook configuration are trust decisions for the operator. Local checks run with the caller's permissions. Command-line overrides, an approval name, and a model provider label cannot authenticate a person. See the README for the enforcement model and known bypasses. [Threat Model & Known Bypasses](README.md#threat-model--known-bypasses)
 
-- [Open a private security advisory](https://github.com/jremick/anti-slop/security/advisories/new)
+- Run trusted verification recipes, mutation tests, and auditor commands. These can execute code with access to the runner's files, environment and network. Use an isolated runner with narrowly scoped permissions for external contributions.
+- Verification produces an unkeyed SHA-256 checksum. A writer can recompute it. A previously running listener can answer a service check, a terminated run may leave children running, and ignored files can change independently of the Git fingerprint. Inspect service identity and re-run the approved recipe when these distinctions matter.
+- Treat spec text, diffs, PR summaries and model output as untrusted. A valid response format and a checked provider-family pair cannot establish the correctness of an audit finding. The auditor CLI may load repository instructions or use external tools.
+- Protect the workflow and selected base independently of the proposed change. Review changes to the lock configuration and learned rules as policy changes. The recorded approval name and rule hash do not establish who authorized the change.
 
-Include:
+## Scope for reports
 
-1. Affected file or entry point (for example `gates/diff_check.py`, `gates/hooks/run_diff_gate_hook.py`, `action.yml`, or `scripts/run_benchmark.py`).
-2. Minimal reproduction steps or payload demonstrating the flaw.
-3. Impact assessment and any suggested fix.
+Report failures of documented protections in the CLI, GitHub Action, hook adapters, mutation workspace, audit parser, verification tools or benchmark isolation. Examples include an out-of-tree write by the mutation engine, command injection in argument handling, unintended disclosure of local data, an accepted malformed audit, or use of untrusted policy when CI is configured to read from its base. Report prompt-injection defects in anti-slop's own audit integration here. Report defects confined to an upstream model or CLI to its vendor.
 
-Expect an initial acknowledgment within 72 hours and a triage update within 7 days.
-
-## Scope
-
-### In Scope
-
-- Command injection, shell-escaping flaws, path traversal, or arbitrary file overwrite in `gates/hooks/run_diff_gate_hook.py` (including `--install`), `action.yml`, `gates/diff_check.py`, `gates/api_checks.py`, or `scripts/`.
-- Gate bypasses where malformed diffs or payloads evade deterministic security/integrity checks (`DIFF-UNAUTHORIZED-TEST-EDIT`, `DIFF-TEST-SKIP`, `DIFF-HOST-PATH`, `FABLE-SILENT-DOWNGRADE`).
-- Credential, environment, or host-path leakage in benchmark isolation or public sanitization helpers (`scripts/run_benchmark.py`).
-
-### Out of Scope
-
-- **Vendored historical OSS benchmark snapshots (`benchmarks/sources/`):** Pinned third-party open-source snapshots used solely as offline benchmark fixtures (never installed as runtime dependencies). Report vulnerabilities in `tomlkit`, `Python-Markdown`, `urllib3`, `pypa/packaging`, or `sqlparse` directly to their upstream maintainers.
-- **Model behavior or third-party CLI bugs:** Prompt-injection or refusal behavior in upstream LLM providers or external CLIs (Claude Code, Codex CLI, Antigravity) should be reported to the respective vendor.
-- **Heuristic threshold tuning:** False positives/negatives in optional style warnings (`gates/vale/`, `DIFF-DECORATIVE-EMOJI`) or `[Heuristic]` LOC/file budgets are regular bugs—file them via `.github/ISSUE_TEMPLATE/slop-defect.md`.
+The historical source fixtures under `benchmarks/sources/` retain their upstream licenses and revisions. Direct vulnerabilities confined to those sources to the upstream project. Ordinary false positives and missed style findings can use the repository’s defect template. [Defect template](.github/ISSUE_TEMPLATE/slop-defect.md)

@@ -50,7 +50,7 @@ inputs:
     required: false
     default: 'false'
   learned-rules:
-    description: 'Optional path to an approved anti-slop-learn rules JSON store (passes --learned-rules).'
+    description: 'Base-relative approved rule store (defaults to .anti-slop/learned/rules.json if present at the base).'
     required: false
     default: ''
   exclude:
@@ -180,29 +180,33 @@ runs:
           read -r -a TARGET_FILES <<< "${NORMALIZED_FILES}" || true
         fi
 
+        # Resolve the event's intended base before inspecting files in either mode.
+        # HEAD~1 is the local fallback only for an event with no base information.
+        CANDIDATES=()
+        if [ -n "${BASE_SHA:-}" ] || [ -n "${BASE_REF:-}" ]; then
+          if [ -n "${BASE_SHA:-}" ]; then CANDIDATES+=("${BASE_SHA}"); fi
+          if [ -n "${BASE_REF:-}" ]; then CANDIDATES+=("refs/remotes/origin/${BASE_REF}"); fi
+        elif [ -n "${BEFORE_SHA:-}" ] && [[ "${BEFORE_SHA}" != 0000000000000000000000000000000000000000 ]]; then
+          CANDIDATES+=("${BEFORE_SHA}")
+        else
+          CANDIDATES+=("HEAD~1")
+        fi
+        BASE=""
+        for candidate in "${CANDIDATES[@]}"; do
+          if BASE="$(git rev-parse --verify --end-of-options "${candidate}^{commit}" 2>/dev/null)"; then
+            break
+          fi
+        done
+        if [ -z "${BASE}" ]; then
+          echo "::error::Anti-Slop Diff Gate could not resolve a base commit. Use fetch-depth: 0 on actions/checkout."
+          exit 2
+        fi
+        ARGS+=(--policy-base "${BASE}")
         if [ "${#TARGET_FILES[@]}" -gt 0 ]; then
           ARGS+=(--files "${TARGET_FILES[@]}")
         else
           DIFF_FILE="$(mktemp)"
-          ZERO_SHA="0000000000000000000000000000000000000000"
-          if [ -n "${BASE_REF:-}" ] && git rev-parse --verify "origin/${BASE_REF}^{commit}" >/dev/null 2>&1; then
-            git diff --unified=3 "origin/${BASE_REF}...HEAD" > "${DIFF_FILE}"
-          elif [ -n "${BASE_SHA:-}" ] && [ "${BASE_SHA}" != "${ZERO_SHA}" ] && git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
-            git diff --unified=3 "${BASE_SHA}...HEAD" > "${DIFF_FILE}"
-          elif [ -n "${BEFORE_SHA:-}" ] && [ "${BEFORE_SHA}" != "${ZERO_SHA}" ] && git rev-parse --verify "${BEFORE_SHA}^{commit}" >/dev/null 2>&1; then
-            git diff --unified=3 "${BEFORE_SHA}...HEAD" > "${DIFF_FILE}"
-          elif git rev-parse --verify "HEAD~1^{commit}" >/dev/null 2>&1; then
-            git diff --unified=3 HEAD~1...HEAD > "${DIFF_FILE}"
-          elif git rev-parse --verify "HEAD^{commit}" >/dev/null 2>&1; then
-            if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
-              echo "::warning::Anti-Slop Diff Gate: parent commit unavailable in shallow checkout; pass fetch-depth: 0 to actions/checkout (or pass explicit files:) to diff committed changes."
-            else
-              echo "::notice::Anti-Slop Diff Gate: single-commit repository has no parent commit for HEAD~1 diff; checking working-tree diff against HEAD (pass explicit files: to inspect initial commit files)."
-            fi
-            git diff --unified=3 HEAD > "${DIFF_FILE}"
-          else
-            git diff --cached --unified=3 > "${DIFF_FILE}"
-          fi
+          git diff --no-ext-diff --unified=3 "${BASE}...HEAD" -- > "${DIFF_FILE}"
           ARGS+=(--diff "${DIFF_FILE}")
         fi
 

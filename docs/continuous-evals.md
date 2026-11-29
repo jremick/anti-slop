@@ -99,11 +99,11 @@ Retiring any rule (`R*`, `D-*`, or `L-*`) stops its enforcement while keeping it
 
 ## 4. Roadmap Beyond Pre-v1 (`0.8.0` -> `1.0.0`)
 
-Release `0.8.0` is an active pre-v1 milestone shipping Tier-1 live E2E verification receipts (`gates/verify.py`, [docs/verify-recipes.md](verify-recipes.md)), architectural compounding-slop detectors (`gates/architecture.py`, `ARCH-*`, `0` FPs across 150 OSS commits), Python + JS/TS diff-scoped mutation testing (`gates/mutate.py`), the human-gated learning loop (`gates/learn.py`), and `288` clean `CODEX_HOME`-isolated public runs across five datasets (`results/`).
+Release `0.8.0` is an active pre-v1 milestone shipping Tier-1 live E2E verification checksums (`gates/verify.py`, [docs/verify-recipes.md](verify-recipes.md)), architectural compounding-slop detectors (`gates/architecture.py`, `ARCH-*`, `0` FPs across 150 OSS commits), Python + JS/TS diff-scoped mutation testing (`gates/mutate.py`), the human-gated learning loop (`gates/learn.py`), and `288` clean `CODEX_HOME`-isolated public runs across five datasets (`results/`).
 
 Planned post-`0.8.0` priorities toward `1.0.0`, ordered by impact:
 
-1. **Playwright and browser visual verification adapter:** Extend `gates/verify.py` (`anti-slop verify`) to drive headless browser UI flows, assert DOM/console health, and attach visual verification artifacts to tamper-evident receipts.
+1. **Playwright and browser visual verification adapter:** Extend `gates/verify.py` (`anti-slop verify`) to drive headless browser UI flows, assert DOM/console health, and attach visual verification artifacts to unkeyed SHA-256 checksums.
 2. **Deeper architectural coupling and data-model drift checks:** Extend `gates/architecture.py` to detect cross-module fan-in/fan-out spikes, schema/DTO drift across service boundaries, and leaky abstraction layers.
 3. **Broader language and large-scale evaluations:**
    - **Go and Rust multi-turn evolution (`EV3+`):** Replicate multi-turn compounding decay measurements beyond Python and TypeScript.

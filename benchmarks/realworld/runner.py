@@ -62,6 +62,15 @@ def git(*args, cwd):
     return proc.stdout
 
 
+def scored_revision(root):
+    inputs = ("VERSION", "gates", "benchmarks/__init__.py", ":(glob)benchmarks/realworld/*.py",
+              "benchmarks/realworld/cases", "benchmarks/realworld/environments",
+              "benchmarks/realworld/ci-workflows.json")
+    if git("status", "--porcelain", "--untracked-files=all", "--", *inputs, cwd=root):
+        raise ReplayError("Cannot pin a replay with uncommitted changes to its engine or inputs")
+    return git("rev-parse", "HEAD", cwd=root).decode().strip()
+
+
 def mirror_path(cache, case):
     owner, name = case["repo_url"].split("/")[-2:]
     return cache / "git" / owner / (name + ".git")
@@ -383,9 +392,11 @@ def summarize(rows):
     alarm = summary["buggy_prs_with_any_alert"]
     summary["any_alert_confusion"] = {"TP": alarm, "FN": counts["TP"] + counts["FN"] - alarm,
                                      "FP": counts["FP"], "TN": counts["TN"]}
-    for key, num, den in (("recall", "TP", "FN"), ("control_false_positive_rate", "FP", "TN")):
-        total = counts[num] + counts[den]
-        summary[key] = counts[num] / total if total else None
+    outcomes = Counter({k: 0 for k in ("killed", "survived", "timeout", "runtime_error", "invalid", "inconclusive")})
+    for row in rows:
+        if row["status"] == "verified" and "detectors" in row:
+            outcomes.update(m["status"] for m in row["detectors"]["mutation"]["mutants"])
+    summary["mutation_outcomes"] = dict(outcomes)
     return summary
 
 
@@ -420,6 +431,7 @@ def main():
         prepare(cases, cache)
         print(f"Prepared upstream inputs for {len(cases)} cases")
         return 0
+    revision = scored_revision(ROOT)
     score = args.action == "run"
     rows = []
     for case in cases:
@@ -427,9 +439,12 @@ def main():
         print(case["id"], row["status"], row["classification"] or "", row.get("reason",""),
               file=sys.stderr, flush=True)
         rows.append(row)
-    report = {"schema_version":1, "mode":args.action, "quota_met":full, "cases":rows,
+    if scored_revision(ROOT) != revision:
+        raise ReplayError("The engine revision changed during replay")
+    report = {"schema_version":2, "study":"feasibility pilot", "mode":args.action, "quota_met":full, "cases":rows,
               "anti_slop":{"version":(ROOT/"VERSION").read_text().strip(),
-                           "gates_git_tree":git("rev-parse","HEAD:gates",cwd=ROOT).decode().strip()},
+                           "commit":revision,
+                           "gates_git_tree":git("rev-parse",revision + ":gates",cwd=ROOT).decode().strip()},
               "summary":summarize(rows), "runtime":{"python":platform.python_version(),
               "node":subprocess.check_output(["node","--version"], text=True).strip() if shutil.which("node") else None,
               "git":git("--version", cwd=ROOT).decode().strip()},

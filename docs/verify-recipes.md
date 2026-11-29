@@ -1,6 +1,6 @@
 # Live E2E Verification and Recipes (`anti-slop verify`)
 
-`gates/verify.py` (exposed as `anti-slop verify` and `anti-slop-verify`) runs real observable Tier 1 checks against your actual application, API server, CLI, or generated artifacts and writes a tamper-evident receipt bound to your exact repository state.
+`gates/verify.py` (exposed as `anti-slop verify` and `anti-slop-verify`) runs real observable Tier 1 checks against your actual application, API server, CLI, or generated artifacts and records their results with an unkeyed SHA-256 checksum.
 
 Use this tool alongside [the 3-tier verification hierarchy](operating-guide.md#3-tier-verification-hierarchy) so an AI coding agent cannot claim completion from isolated, mocked unit tests without exercising the running system.
 
@@ -11,7 +11,7 @@ Unit tests with heavy mocks routinely pass while the real server crashes on star
 1. Boots optional background services in isolated POSIX process groups and waits for real readiness signals.
 2. Runs real HTTP requests, CLI invocations, and file artifact checks against the live system.
 3. Tears down every started service process group inside `try/finally` (`SIGTERM`, 2 second grace window, then `SIGKILL`) so zero orphan or zombie servers leak.
-4. Writes a repo-relative, SHA-256 tamper-evident receipt (`<repo>/.anti-slop/last-verify.json`) that automatically invalidates if any tracked or untracked file changes afterward.
+4. Writes the results, Git HEAD and working-tree fingerprint to `<repo>/.anti-slop/last-verify.json` with an unkeyed SHA-256 checksum.
 
 ## Quick Start: One-Shot Ad-Hoc Mode
 
@@ -208,34 +208,19 @@ Every check requires a unique `id` and a `kind` of `"http"`, `"cli"`, or `"file"
 | `contains` | `[]` | Substrings required in the file's UTF-8 text. |
 | `not_contains` | `[]` | Substrings forbidden in the file's UTF-8 text. |
 
-## Tamper-Evident Receipts and `--check-receipt`
+## Checking for drift
 
-By default, every verification run writes `<repo>/.anti-slop/last-verify.json` (override with `--receipt <path>`, or skip with `--no-receipt`). The receipt records:
-
-- `schema_version`: `1`
-- `tier`: `"tier1_live_e2e"`
-- `timestamp_utc`: UTC ISO-8601 timestamp
-- `git_head`: current commit SHA (or `null` outside git / before first commit)
-- `working_tree_sha256`: SHA-256 digest of `git status --porcelain=v1 -uall`, `git diff HEAD`, and untracked file contents (excluding the receipt path itself so writing the receipt does not invalidate itself)
-- `ok`: boolean pass verdict
-- `services` and `checks`: per-service readiness/teardown status and per-check statuses, timings, and truncated observable snippets (all paths kept repo-relative with local workstation paths redacted)
-- `receipt_sha256`: canonical SHA-256 digest over all other fields in the receipt
-
-### Catching Unverified Edits or Tampering
-
-Before opening a PR, merging, or claiming a task is done, run:
+Verification writes `.anti-slop/last-verify.json`. Use `--checksum <path>` to choose the location or `--no-checksum` to skip the write. The version 2 record includes the mode (`recipe` or `adhoc`), timestamp, recipe path when applicable, check results, Git HEAD, working-tree fingerprint and an unkeyed `checksum_sha256` over the other fields.
 
 ```bash
-anti-slop verify --check-receipt
+anti-slop verify --check-checksum
 ```
 
-`--check-receipt` exits `0` only when all five conditions hold:
+The command checks that the saved digest matches, the record says the run passed and the repository fingerprint still matches. In a Git checkout the fingerprint covers status, the diff and non-ignored untracked files. It omits the checksum file and hook telemetry. An edited record or changed working tree can therefore reveal accidental drift.
 
-1. The receipt file exists and parses as schema version `1`.
-2. Recomputing `receipt_sha256` matches the recorded digest (catches manual edits to `ok`, snippets, or hashes).
-3. `ok` is `true` (a failed verification run never passes `--check-receipt`).
-4. `git_head` matches the current repository `HEAD`.
-5. `working_tree_sha256` matches the current working tree (any subsequent edit to a tracked or untracked file immediately invalidates the receipt and exits `1`).
+Anyone who can write the file can invent results and recompute the checksum. Check mode neither executes a recipe nor authenticates its author, contents or execution. To establish that a specific recipe passes, execute that recipe from a trusted checkout.
+
+Version 1 files with `receipt_sha256` remain readable. The CLI accepts the original `--receipt`, `--no-receipt` and `--check-receipt` flags as aliases.
 
 ## Outputs and Exit Codes
 
@@ -243,17 +228,17 @@ anti-slop verify --check-receipt
 |---|---|
 | (default) | Plain-English summary with service readiness, check pass/fail details, and observed snippets. |
 | `--markdown` | PR-ready Markdown evidence table with status, timings, observed outputs, and failure bullets. |
-| `--json` | Full structured JSON report (or structured receipt check status with `--check-receipt --json`). |
+| `--json` | Full structured JSON report (or structured checksum status with `--check-checksum --json`). |
 
 | Exit Code | Meaning |
 |---|---|
-| `0` | All checks passed, `--init-example` succeeded, or `--check-receipt` is fresh and valid. |
-| `1` | One or more checks failed, or `--check-receipt` detected a missing, failed, stale, or tampered receipt. |
+| `0` | All checks passed, `--init-example` succeeded, or `--check-checksum` matches a recorded pass and the current fingerprint. |
+| `1` | One or more checks failed, or `--check-checksum` detected a missing record, recorded failure, stale fingerprint or checksum mismatch. |
 | `2` | Invalid recipe JSON/schema, invalid CLI flags, missing recipe file, or background service failed to start. |
 
 ## Agent Workflow Pattern
 
 1. Implement the change and run unit or mutation tests (`gates/mutate.py`).
-2. Run `anti-slop verify --markdown` (via recipe or ad-hoc `--start` / `--http-get` / `--cmd`) to prove the real artifact works end to end.
+2. Run `anti-slop verify --markdown` (via recipe or ad-hoc `--start` / `--http-get` / `--cmd`) to exercise the defined behavior end to end.
 3. Paste the Markdown evidence table into the PR or handoff summary.
-4. Before finishing, run `anti-slop verify --check-receipt` to confirm no post-verification edits slipped in unverified.
+4. Before finishing, run `anti-slop verify --check-checksum` to compare the saved repository fingerprint with the current one.

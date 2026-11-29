@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from benchmarks.realworld.detectors import green_match, invoke_test, measure
+from benchmarks.realworld.detectors import _mutant_status, _mutation, green_match, invoke_test, measure
 
 
 class DetectorReplayTest(unittest.TestCase):
@@ -50,8 +50,13 @@ class DetectorReplayTest(unittest.TestCase):
         missing = [sys.executable, "-c", "import sys; from counter import bump; "
                    "sys.exit(2 if bump(2) != 4 else 0)"]
         result = measure(self.root, self.diff, missing, self.env)["mutation"]
-        self.assertEqual({m["status"] for m in result["mutants"]}, {"inconclusive"})
+        self.assertEqual({m["status"] for m in result["mutants"]}, {"runtime_error"})
         self.assertEqual(self.git("diff", "HEAD"), self.diff)
+
+    def test_timeout_and_runner_failure_are_not_assertion_kills(self):
+        self.assertEqual(_mutant_status(None, "AssertionError", None), "timeout")
+        self.assertEqual(_mutant_status(1, "SyntaxError: bad syntax\nFAILED test_1", None), "runtime_error")
+        self.assertEqual(_mutant_status(1, "AssertionError: unexpected value", None), "killed")
 
     def test_baseline_failure_does_not_look_like_zero_mutation_findings(self):
         result = measure(self.root, self.diff, [sys.executable, "-c", "raise SystemExit(2)"],
@@ -114,6 +119,14 @@ class DetectorReplayTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure(self.root, self.diff, self.base_cmd, self.env)
             self.assertEqual(outside.read_bytes(), before)
+
+    def test_mutation_is_private_to_the_selected_checkout_entry(self):
+        alias = self.root / "original-copy"
+        os.link(self.source, alias)
+        cmd = [sys.executable, "-c", "from pathlib import Path; "
+               "assert 'return x + 2' in Path('original-copy').read_text()"]
+        result = _mutation(self.root, self.diff, cmd, self.env, None)
+        self.assertEqual([m["status"] for m in result["mutants"]], ["survived", "survived"])
 
 
 if __name__ == "__main__":

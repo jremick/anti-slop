@@ -28,13 +28,18 @@ from __future__ import annotations
 
 import argparse
 import ast
+import codecs
+from contextlib import contextmanager
 import io
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import tokenize
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 
 # [Heuristic] Starting diff budgets; calibrate locally against repo PR telemetry.
@@ -393,7 +398,7 @@ def _compile_exclude_glob(pattern: str) -> Optional[re.Pattern[str]]:
                 regex_parts.append("/")
             regex_parts.append(seg_re)
     regex_parts.append("$")
-    return re.compile("".join(regex_parts))
+    return re.compile("".join(regex_parts), re.DOTALL)
 
 
 def _compile_exclude_patterns(exclude: Optional[Sequence[str]]) -> List[re.Pattern[str]]:
@@ -417,60 +422,136 @@ def _is_excluded_path(path: str, patterns: Sequence[re.Pattern[str]]) -> bool:
 
 
 DEFAULT_PROTECTED_PATHS_REL = ".anti-slop/protected-paths.json"
+DEFAULT_LEARNED_RULES_REL = ".anti-slop/learned/rules.json"
 
 
 def load_protected_paths(
     repo_root: Optional[Path | str] = None,
     extra_patterns: Optional[Sequence[str]] = None,
 ) -> List[str]:
-    """Load protected path globs from <repo>/.anti-slop/protected-paths.json plus CLI extras.
-
-    Whenever any protected pattern is configured, `.anti-slop/protected-paths.json`
-    itself is automatically protected so agents cannot weaken the lock unapproved.
-    """
-    raw_globs: List[str] = []
+    """Project metadata is protected even in repositories without a lock file."""
+    raw_globs = [".anti-slop/**"]
     if repo_root is not None:
-        cfg_path = Path(repo_root).resolve() / DEFAULT_PROTECTED_PATHS_REL
+        cfg_path = Path(repo_root) / DEFAULT_PROTECTED_PATHS_REL
         if cfg_path.is_file():
             try:
                 parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise ValueError(f"Failed to parse {DEFAULT_PROTECTED_PATHS_REL}: {exc}") from exc
-            if not isinstance(parsed, dict) or not isinstance(parsed.get("protected_paths"), list):
-                raise ValueError(
-                    f"{DEFAULT_PROTECTED_PATHS_REL} must be a JSON object with a 'protected_paths' array."
-                )
-            for idx, item in enumerate(parsed["protected_paths"]):
+            except (OSError, ValueError, RecursionError) as exc:
+                raise ValueError(f"Failed to read {DEFAULT_PROTECTED_PATHS_REL}: {exc}") from exc
+            patterns = parsed.get("protected_paths") if isinstance(parsed, dict) else None
+            if not isinstance(patterns, list) or not patterns:
+                raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs a non-empty protected_paths array.")
+            for item in patterns:
                 if not isinstance(item, str) or not item.strip():
-                    raise ValueError(
-                        f"{DEFAULT_PROTECTED_PATHS_REL} protected_paths[{idx}] must be a non-empty string."
-                    )
+                    raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs non-empty string globs.")
                 raw_globs.append(item.strip())
+    raw_globs.extend(str(p).strip() for p in extra_patterns or [] if str(p).strip())
+    return list(dict.fromkeys(raw_globs))
 
-    if extra_patterns:
-        for raw in extra_patterns:
-            cleaned = str(raw).strip()
-            if cleaned:
-                raw_globs.append(cleaned)
 
-    deduped: List[str] = []
-    seen: Set[str] = set()
-    for pat in raw_globs:
-        if pat not in seen:
-            seen.add(pat)
-            deduped.append(pat)
+def _policy_git(root: Path, *args: str) -> bytes:
+    proc = subprocess.run(["git", "--no-optional-locks", "--literal-pathspecs", *args],
+                          cwd=root, capture_output=True)
+    if proc.returncode:
+        raise ValueError(f"Cannot read Git policy: {proc.stderr.decode(errors='replace').strip()}")
+    return proc.stdout
 
-    if deduped and DEFAULT_PROTECTED_PATHS_REL not in seen:
-        deduped.append(DEFAULT_PROTECTED_PATHS_REL)
-    return deduped
+
+def validate_worktree_policy(
+    repo_root: Optional[Path | str], learned_rules: Optional[Path | str] = None,
+    *, baseline: Optional[str] = None, protect_paths: Optional[Sequence[str]] = None,
+) -> Tuple[List[str], Optional[Path]]:
+    """Validate the policy files before enforcement, including staged deletions."""
+    root = Path(repo_root).resolve() if repo_root is not None else None
+    store = Path(learned_rules) if learned_rules is not None else None
+    if root is not None:
+        store = root / (store if store is not None else DEFAULT_LEARNED_RULES_REL)
+        missing = []
+        for path in [root / DEFAULT_PROTECTED_PATHS_REL, store.absolute()]:
+            if path.is_relative_to(root):
+                try:
+                    resolved = path.resolve()
+                except (OSError, RuntimeError) as exc:
+                    raise ValueError(f"Cannot resolve policy path {path}: {exc}") from exc
+                if resolved != path:
+                    raise ValueError(f"Policy path must not traverse a symlink: {path}")
+                if not path.exists():
+                    missing.append(str(path.relative_to(root)))
+            if path.exists() and not path.is_file():
+                raise ValueError(f"Policy is not a regular file: {path}")
+        if missing and (root / ".git").exists():
+            # Query object/index membership directly. Status can omit a missing
+            # worktree file marked skip-worktree or assume-unchanged.
+            deleted = _policy_git(root, "ls-files", "--cached", "-z", "--", *missing).split(b"\0")
+            deleted += _policy_git(root, "diff", "--cached", "--no-renames", "--diff-filter=D",
+                                   "--name-only", "-z", "--", *missing).split(b"\0")
+            if baseline:
+                deleted += _policy_git(root, "ls-tree", "-z", "--name-only", baseline,
+                                       "--", *missing).split(b"\0")
+            if any(deleted):
+                names = ", ".join(part.decode(errors="replace") for part in deleted if part)
+                raise ValueError(f"Previously configured policy is missing: {names}")
+    globs = load_protected_paths(root, protect_paths)
+    if store is not None and store.is_file():
+        _ensure_repo_package_path()
+        from gates import learn
+        if not learn.load_store(store)["rules"]:
+            raise ValueError(f"Learned-rule store has an empty rules array: {store}")
+    elif learned_rules is not None:
+        raise ValueError(f"Learned-rules store not found: {store}")
+    else:
+        store = None
+    return globs, store
+
+
+def _snapshot_base_policy(root: Path, base: str, dest: Path, learned_rules: Optional[str]) -> Optional[Path]:
+    """Copy only policy blobs from the resolved base tree; never import PR policy."""
+    rule_rel = Path(learned_rules or DEFAULT_LEARNED_RULES_REL)
+    if rule_rel.is_absolute() or ".." in rule_rel.parts or rule_rel == Path("."):
+        raise ValueError("Base-ref learned-rules path must be repository relative.")
+    current_rule = root / rule_rel if learned_rules is not None else None
+    validate_worktree_policy(root, current_rule, baseline=base)
+    for rel in [Path(DEFAULT_PROTECTED_PATHS_REL), rule_rel]:
+        record = _policy_git(root, "ls-tree", "-z", base, "--", str(rel))
+        if not record:
+            if learned_rules is not None and rel == rule_rel:
+                raise ValueError(f"Learned-rules store missing from base {base}: {rel}")
+            continue
+        mode, kind, oid = record.partition(b"\t")[0].split()
+        if mode not in (b"100644", b"100755") or kind != b"blob":
+            raise ValueError(f"Base policy must be a regular file: {rel}")
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_policy_git(root, "cat-file", "blob", oid.decode("ascii")))
+    return dest / rule_rel if learned_rules is not None else None
+
+
+@contextmanager
+def policy_snapshot(
+    repo_root: Path | str, ref: Optional[str], learned_rules: Optional[str],
+) -> Iterator[Tuple[Optional[Path], Optional[Path | str], Optional[str]]]:
+    """Yield the policy directory, learned store and pinned base commit for one CLI run."""
+    if ref is None:
+        yield None, learned_rules, None
+        return
+    root = Path(repo_root).resolve()
+    base = _policy_git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode().strip()
+    with tempfile.TemporaryDirectory(prefix="anti-slop-policy-") as scratch:
+        policy_root = Path(scratch)
+        store = _snapshot_base_policy(root, base, policy_root, learned_rules)
+        yield policy_root, store, base
 
 
 def _compile_protected_patterns(globs: Sequence[str]) -> List[Tuple[str, re.Pattern[str]]]:
     compiled: List[Tuple[str, re.Pattern[str]]] = []
     for raw in globs:
-        pat = _compile_exclude_glob(raw)
-        if pat is not None:
-            compiled.append((raw, pat))
+        try:
+            pat = _compile_exclude_glob(raw)
+        except re.error as exc:
+            raise ValueError(f"Invalid protected path glob {raw!r}: {exc}") from exc
+        if pat is None:
+            raise ValueError(f"Empty protected path glob: {raw!r}")
+        compiled.append((raw, pat))
     return compiled
 
 
@@ -488,6 +569,17 @@ def match_protected_path(
         if pat.match(norm) is not None:
             return raw_glob
     return None
+
+
+def _protected_finding(path: str, old_path: str, compiled: Sequence[Tuple[str, re.Pattern[str]]]) -> Optional[Dict[str, Any]]:
+    matched = match_protected_path(path, compiled) or match_protected_path(old_path, compiled)
+    if matched is None:
+        return None
+    return _finding(
+        code="DIFF-PROTECTED-PATH", severity="error", file=path,
+        message=f"Unauthorized edit to protected path '{path}' (matched '{matched}').",
+        remediation="Obtain human authorization before passing --allow-protected-edit.",
+    )
 
 
 def _filter_unified_diff(diff_text: str, patterns: Sequence[re.Pattern[str]]) -> str:
@@ -600,6 +692,28 @@ def _filter_unified_diff(diff_text: str, patterns: Sequence[re.Pattern[str]]) ->
     return "".join(kept_parts)
 
 
+def _git_path(raw: str) -> str:
+    """Decode Git's C-style quoting (including octal UTF-8 path bytes)."""
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        raw = os.fsdecode(codecs.escape_decode(os.fsencode(raw[1:-1]))[0])
+    return raw
+
+
+def _git_header_paths(header: str) -> Tuple[str, str]:
+    # For mode-only and binary changes the header can be our only path source.
+    # Git does not quote ordinary spaces. Identical paths split at the midpoint,
+    # even if a filename itself contains the apparent separator ' b/'.
+    midpoint = len(header) // 2
+    if header[midpoint:midpoint + 1] == " ":
+        old, new = header[:midpoint], header[midpoint + 1:]
+        if old.startswith("a/") and new == "b/" + old[2:]:
+            return old, new
+    pair = re.match(r'^("(?:\\.|[^"\\])*"|.*?) ("b/.*|b/.*)$', header)
+    if pair:
+        return _git_path(pair[1]), _git_path(pair[2])
+    return "", ""
+
+
 def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
     """Parse a unified diff string into per-file hunks and line statistics."""
     files: List[Dict[str, Any]] = []
@@ -607,6 +721,7 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
     current_hunk: Optional[Dict[str, Any]] = None
     old_line = 0
     new_line = 0
+    old_end = new_end = 0
 
     def _start_file(path_hint: Optional[str] = None) -> Dict[str, Any]:
         entry: Dict[str, Any] = {
@@ -623,16 +738,15 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
 
     for raw_line in diff_text.splitlines():
         if raw_line.startswith("diff --git "):
-            parts = raw_line.split()
-            b_path = parts[3] if len(parts) >= 4 else ""
-            current = _start_file(b_path)
-            if len(parts) >= 3:
-                current["old_path"] = _normalize_relpath(parts[2])
+            old, new = _git_header_paths(raw_line[len("diff --git "):])
+            current = _start_file(new)
+            current["old_path"] = _normalize_relpath(old)
             current_hunk = None
             continue
 
-        if raw_line.startswith("--- "):
-            src = raw_line[4:].split("\t", 1)[0].strip()
+        in_hunk = current_hunk is not None and (old_line < old_end or new_line < new_end)
+        if not in_hunk and raw_line.startswith("--- "):
+            src = _git_path(raw_line[4:].split("\t", 1)[0])
             if current is None or (current["hunks"] or current["old_path"] or current["is_new"]):
                 # Support diffs without leading 'diff --git' header.
                 if current is None or current["hunks"]:
@@ -644,8 +758,8 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
             current_hunk = None
             continue
 
-        if raw_line.startswith("+++ "):
-            dst = raw_line[4:].split("\t", 1)[0].strip()
+        if not in_hunk and raw_line.startswith("+++ "):
+            dst = _git_path(raw_line[4:].split("\t", 1)[0])
             if current is None:
                 current = _start_file()
             if dst == "/dev/null":
@@ -657,8 +771,11 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
             current_hunk = None
             continue
 
-        if raw_line.startswith("rename to ") and current is not None:
-            current["path"] = _normalize_relpath(raw_line[len("rename to "):])
+        if raw_line.startswith(("rename from ", "copy from ")) and current is not None:
+            current["old_path"] = _git_path(raw_line.split(" ", 2)[2])
+            continue
+        if raw_line.startswith(("rename to ", "copy to ")) and current is not None:
+            current["path"] = _git_path(raw_line.split(" ", 2)[2])
             continue
 
         hunk_match = HUNK_HEADER_RE.match(raw_line)
@@ -667,6 +784,8 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
                 current = _start_file()
             old_line = int(hunk_match.group(1))
             new_line = int(hunk_match.group(3))
+            old_end = old_line + int(hunk_match.group(2) or 1)
+            new_end = new_line + int(hunk_match.group(4) or 1)
             current_hunk = {
                 "old_start": old_line,
                 "new_start": new_line,
@@ -678,12 +797,12 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
         if current is None or current_hunk is None:
             continue
 
-        if raw_line.startswith("+") and not raw_line.startswith("+++"):
+        if raw_line.startswith("+"):
             text = raw_line[1:]
             current["added_lines"].append((new_line, text))
             current_hunk["lines"].append(("+", new_line, text))
             new_line += 1
-        elif raw_line.startswith("-") and not raw_line.startswith("---"):
+        elif raw_line.startswith("-"):
             text = raw_line[1:]
             current["deleted_lines"].append((old_line, text))
             current_hunk["lines"].append(("-", old_line, text))
@@ -2573,6 +2692,7 @@ def check_diff(
     exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
+    policy_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Validate a unified diff against Layer-1 deterministic diff and prose gates."""
     if strict_structural:
@@ -2580,6 +2700,7 @@ def check_diff(
     if no_budget:
         max_net_loc = 0
         max_files = 0
+    unfiltered = diff_text
     exclude_patterns = _compile_exclude_patterns(exclude)
     if exclude_patterns:
         diff_text = _filter_unified_diff(diff_text, exclude_patterns)
@@ -2589,11 +2710,8 @@ def check_diff(
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
     root_path = Path(repo_root).resolve() if repo_root is not None else None
-    protected_compiled = (
-        []
-        if allow_protected_edit
-        else _compile_protected_patterns(load_protected_paths(root_path, protect_paths))
-    )
+    globs, learned_rules = validate_worktree_policy(policy_root or root_path, learned_rules, protect_paths=protect_paths)
+    protected_compiled = [] if allow_protected_edit else _compile_protected_patterns(globs)
     emoji_severity = "error" if strict_prose else "warning"
     emoji_target = errors if strict_prose else warnings
 
@@ -2624,6 +2742,14 @@ def check_diff(
             )
         )
 
+    # Exclusions affect review noise and budgets, never protected paths.
+    if protected_compiled:
+        protected_files = parse_unified_diff(unfiltered)["files"] if exclude_patterns else files
+        for entry in protected_files:
+            finding = _protected_finding(entry["path"], entry["old_path"], protected_compiled)
+            if finding:
+                errors.append(finding)
+
     # 2. Per-file checks.
     for file_entry in files:
         path = file_entry["path"]
@@ -2640,24 +2766,6 @@ def check_diff(
                     remediation="Do not modify test files to match broken code; pass --allow-test-edit if authorized.",
                 )
             )
-
-        if protected_compiled:
-            matched_glob = match_protected_path(path, protected_compiled)
-            if matched_glob is None and file_entry.get("old_path"):
-                matched_glob = match_protected_path(str(file_entry["old_path"]), protected_compiled)
-            if matched_glob is not None:
-                errors.append(
-                    _finding(
-                        code="DIFF-PROTECTED-PATH",
-                        severity="error",
-                        file=path,
-                        message=f"Unauthorized edit to protected path '{path}' (matched '{matched_glob}').",
-                        remediation=(
-                            "Do not modify protected specs, decision docs, or human-owned invariant contracts "
-                            "without explicit human authorization; pass --allow-protected-edit if authorized."
-                        ),
-                    )
-                )
 
         _check_code_stubs_in_hunks(file_entry, root_path, errors)
         _check_code_credibility_in_hunks(
@@ -2802,6 +2910,7 @@ def check_files(
     exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
+    policy_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Validate an explicit list of modified files against Layer-1 diff and prose gates."""
     if strict_structural:
@@ -2811,26 +2920,22 @@ def check_files(
     root = Path(repo_root).resolve() if repo_root is not None else Path.cwd().resolve()
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
-    protected_compiled = (
-        []
-        if allow_protected_edit
-        else _compile_protected_patterns(load_protected_paths(root, protect_paths))
-    )
+    globs, learned_rules = validate_worktree_policy(policy_root or root, learned_rules, protect_paths=protect_paths)
+    protected_compiled = [] if allow_protected_edit else _compile_protected_patterns(globs)
     emoji_severity = "error" if strict_prose else "warning"
     emoji_target = errors if strict_prose else warnings
 
     norm_files: List[str] = []
     for raw in files:
-        p = Path(raw)
-        if p.is_absolute():
-            try:
-                rel = str(p.resolve().relative_to(root)).replace("\\", "/")
-            except ValueError:
-                rel = str(p).replace("\\", "/")
-        else:
-            rel = _normalize_relpath(str(raw))
+        candidate = root / raw
+        lexical = Path(os.path.abspath(candidate))
+        resolved = candidate.resolve()
+        rel = (lexical.relative_to(root) if lexical.is_relative_to(root) else lexical).as_posix()
+        actual = (resolved.relative_to(root) if resolved.is_relative_to(root) else resolved).as_posix()
         norm_files.append(rel)
-
+        finding = _protected_finding(rel, actual, protected_compiled)
+        if finding:
+            errors.append(finding)
     exclude_patterns = _compile_exclude_patterns(exclude)
     if exclude_patterns:
         norm_files = [rel for rel in norm_files if not _is_excluded_path(rel, exclude_patterns)]
@@ -2866,22 +2971,6 @@ def check_files(
                     remediation="Do not modify test files without authorization; pass --allow-test-edit if authorized.",
                 )
             )
-
-        if protected_compiled:
-            matched_glob = match_protected_path(rel, protected_compiled)
-            if matched_glob is not None:
-                errors.append(
-                    _finding(
-                        code="DIFF-PROTECTED-PATH",
-                        severity="error",
-                        file=rel,
-                        message=f"Unauthorized edit to protected path '{rel}' (matched '{matched_glob}').",
-                        remediation=(
-                            "Do not modify protected specs, decision docs, or human-owned invariant contracts "
-                            "without explicit human authorization; pass --allow-protected-edit if authorized."
-                        ),
-                    )
-                )
 
         disk_path = Path(rel) if Path(rel).is_absolute() else (root / rel)
         if not disk_path.is_file():
@@ -3026,6 +3115,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Include plain-English explanations of why engineers flag each pattern and how it compounds.",
     )
+    parser.add_argument("--policy-base", metavar="REF", help="Enforce locks and approved rules from this Git commit.")
     parser.add_argument(
         "--learned-rules",
         default=None,
@@ -3104,84 +3194,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     target_files: List[str] = list(args.files or []) + list(args.paths or [])
 
     try:
-        if args.diff is not None:
-            if args.diff == "-":
-                diff_text = sys.stdin.read()
+        with policy_snapshot(args.repo_root, args.policy_base, args.learned_rules) as (policy_root, learned_rules, _):
+            options = dict(
+                repo_root=args.repo_root, policy_root=policy_root, learned_rules=learned_rules,
+                allow_test_edit=args.allow_test_edit, allow_test_skip=args.allow_test_skip,
+                no_budget=args.no_budget, max_files=effective_max_files, pr_body=pr_body,
+                strict_prose=args.strict_prose, structural=args.structural,
+                strict_structural=args.strict_structural, exclude=args.exclude,
+                protect_paths=args.protect_paths, allow_protected_edit=args.allow_protected_edit,
+            )
+            if args.diff is not None:
+                diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
+                result = check_diff(diff_text, max_net_loc=effective_max_net_loc, **options)
+            elif target_files or pr_body is not None:
+                result = check_files(target_files, **options)
+            elif not sys.stdin.isatty():
+                result = check_diff(sys.stdin.read(), max_net_loc=effective_max_net_loc, **options)
             else:
-                diff_text = Path(args.diff).read_text(encoding="utf-8")
-            result = check_diff(
-                diff_text,
-                repo_root=args.repo_root,
-                allow_test_edit=args.allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                no_budget=args.no_budget,
-                max_net_loc=effective_max_net_loc,
-                max_files=effective_max_files,
-                pr_body=pr_body,
-                strict_prose=args.strict_prose,
-                structural=args.structural,
-                strict_structural=args.strict_structural,
-                learned_rules=args.learned_rules,
-                exclude=args.exclude,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
-        elif target_files:
-            result = check_files(
-                target_files,
-                repo_root=args.repo_root,
-                allow_test_edit=args.allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                no_budget=args.no_budget,
-                max_files=effective_max_files,
-                pr_body=pr_body,
-                strict_prose=args.strict_prose,
-                structural=args.structural,
-                strict_structural=args.strict_structural,
-                learned_rules=args.learned_rules,
-                exclude=args.exclude,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
-        elif pr_body is not None:
-            result = check_files(
-                [],
-                repo_root=args.repo_root,
-                allow_test_edit=args.allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                no_budget=args.no_budget,
-                max_files=effective_max_files,
-                pr_body=pr_body,
-                strict_prose=args.strict_prose,
-                structural=args.structural,
-                strict_structural=args.strict_structural,
-                learned_rules=args.learned_rules,
-                exclude=args.exclude,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
-        elif not sys.stdin.isatty():
-            diff_text = sys.stdin.read()
-            result = check_diff(
-                diff_text,
-                repo_root=args.repo_root,
-                allow_test_edit=args.allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                no_budget=args.no_budget,
-                max_net_loc=effective_max_net_loc,
-                max_files=effective_max_files,
-                pr_body=pr_body,
-                strict_prose=args.strict_prose,
-                structural=args.structural,
-                strict_structural=args.strict_structural,
-                learned_rules=args.learned_rules,
-                exclude=args.exclude,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
-        else:
-            parser.error("Provide --diff, --files / PATH, --pr-body/--pr-body-file, or pipe a unified diff on stdin.")
-            return 2
+                parser.error("Provide --diff, --files / PATH, --pr-body/--pr-body-file, or pipe a unified diff on stdin.")
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

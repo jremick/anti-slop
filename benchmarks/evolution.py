@@ -19,8 +19,8 @@ import argparse
 import ast
 import copy
 import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +31,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from gates import diff_check as _dc  # noqa: E402
+from gates import mutate as _mutate  # noqa: E402
 from gates import structural as _struct  # noqa: E402
 
 
@@ -191,42 +192,23 @@ def run_mutation_suite(
             "total": 0,
             "killed": 0,
             "survived": 0,
-            "timed_out": 0,
+            "timed_out": 0, "runtime_errors": 0, "scored": 0,
             "kill_rate": 0.0,
             "survived_mutants": [],
         }
 
+    for rel in target_rel_paths:
+        _mutate._within_root(src_root, rel)
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     with tempfile.TemporaryDirectory(prefix="antislop_mut_") as tmp:
-        copy_root = Path(tmp) / src_root.name
-        shutil.copytree(
-            src_root,
-            copy_root,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
-        )
+        copy_root = Path(tmp).resolve() / src_root.name
+        _mutate._copy_mutation_workspace(src_root, copy_root)
 
-        # Rewrite any test_cmd path pointing into src_root so tests always run against copy_root.
-        effective_cmd: List[str] = []
-        for arg in test_cmd:
-            try:
-                p = Path(arg)
-                if p.is_absolute():
-                    rel = p.resolve().relative_to(src_root)
-                    effective_cmd.append(str(copy_root / rel))
-                    continue
-            except (OSError, ValueError):
-                pass
-            effective_cmd.append(arg)
+        effective_cmd = _mutate._rewrite_cmd_for_copy(test_cmd, src_root, copy_root)
 
         # 1. Confirm baseline tests actually pass before injecting mutations.
         try:
-            base_proc = subprocess.run(
-                effective_cmd,
-                cwd=copy_root,
-                capture_output=True,
-                text=True,
-                timeout=max(timeout_s * 2, 10.0),
-                check=False,
-            )
+            base_proc = _mutate.run_test_process(effective_cmd, copy_root, env, max(timeout_s * 2, 10.0))
         except subprocess.TimeoutExpired:
             return {
                 "baseline_tests_passed": False,
@@ -234,7 +216,7 @@ def run_mutation_suite(
                 "total": 0,
                 "killed": 0,
                 "survived": 0,
-                "timed_out": 0,
+                "timed_out": 0, "runtime_errors": 0, "scored": 0,
                 "kill_rate": 0.0,
                 "survived_mutants": [],
             }
@@ -247,7 +229,7 @@ def run_mutation_suite(
                 "total": 0,
                 "killed": 0,
                 "survived": 0,
-                "timed_out": 0,
+                "timed_out": 0, "runtime_errors": 0, "scored": 0,
                 "kill_rate": 0.0,
                 "survived_mutants": [],
             }
@@ -255,14 +237,14 @@ def run_mutation_suite(
         # 2. Generate balanced mutants across target_rel_paths and interleave round-robin.
         valid_targets = [
             rel for rel in target_rel_paths
-            if (copy_root / rel).is_file() and rel.endswith(".py")
+            if _mutate._within_root(copy_root, rel).is_file() and rel.endswith(".py")
         ]
         per_file_cap = max(4, (max_mutants + max(len(valid_targets), 1) - 1) // max(len(valid_targets), 1))
         per_file_buckets: List[List[Dict[str, Any]]] = []
         originals: Dict[str, str] = {}
 
         for rel in valid_targets:
-            text = (copy_root / rel).read_text(encoding="utf-8")
+            text = _mutate._within_root(copy_root, rel).read_text(encoding="utf-8")
             originals[rel] = text
             bucket = generate_python_mutants(rel, text, max_per_file=per_file_cap)
             if bucket:
@@ -281,45 +263,29 @@ def run_mutation_suite(
             if not added_any:
                 break
             round_idx += 1
-        killed = 0
-        survived = 0
-        timed_out = 0
+        counts = {"killed": 0, "survived": 0, "timeout": 0, "runtime_error": 0}
         survived_mutants: List[str] = []
-
-        for m in mutants:
-            rel = m["file"]
-            target_file = copy_root / rel
+        for mutant in mutants:
+            rel = mutant["file"]
+            _mutate._replace_copy_text(copy_root, rel, mutant["mutated_source"])
             try:
-                target_file.write_text(m["mutated_source"], encoding="utf-8")
-                try:
-                    proc = subprocess.run(
-                        effective_cmd,
-                        cwd=copy_root,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout_s,
-                        check=False,
-                    )
-                    if proc.returncode != 0:
-                        killed += 1
-                    else:
-                        survived += 1
-                        survived_mutants.append(m["description"])
-                except subprocess.TimeoutExpired:
-                    killed += 1
-                    timed_out += 1
+                status, _ = _mutate.run_mutant_command(effective_cmd, copy_root, env, timeout_s)
+                counts[status] += 1
+                if status == "survived":
+                    survived_mutants.append(mutant["description"])
             finally:
-                target_file.write_text(originals[rel], encoding="utf-8")
+                _mutate._replace_copy_text(copy_root, rel, originals[rel])
 
-        total = len(mutants)
-        kill_rate = round(killed / total, 4) if total else 0.0
+        scored = counts["killed"] + counts["survived"]
         return {
             "baseline_tests_passed": True,
-            "total": total,
-            "killed": killed,
-            "survived": survived,
-            "timed_out": timed_out,
-            "kill_rate": kill_rate,
+            "total": len(mutants),
+            "scored": scored,
+            "killed": counts["killed"],
+            "survived": counts["survived"],
+            "timed_out": counts["timeout"],
+            "runtime_errors": counts["runtime_error"],
+            "kill_rate": round(counts["killed"] / scored, 4) if scored else None,
             "survived_mutants": survived_mutants,
         }
 

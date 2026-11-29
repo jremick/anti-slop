@@ -1,4 +1,4 @@
-# M1 selection and scoring protocol
+# M1 feasibility pilot selection and scoring protocol
 
 The unit is a merged upstream PR. The positive label means a later upstream test demonstrates a specific defect introduced by that PR. A control has passing behavioral tests and no identified corrective follow-up in the screened history. The sampling frame measures fast, locally replayable changes in selected libraries. It cannot estimate the prevalence of defects in OSS or attribute any PR to an AI.
 
@@ -48,6 +48,6 @@ python3 -B benchmarks/realworld/runner.py run --output replay-report.json
 
 The default cache is in the OS temporary directory. Supply the same external `--cache` for all commands to reuse another location. Preparation reads each PR's GitHub merge record and whole test-workflow conclusion, checks its job and pins its objects. The offline commands recheck the cached evidence and Git trees. `verify` runs behavioral tests only. `run` additionally scores a pristine candidate checkout. Repeat `--case ID` to diagnose a subset. With no output path, these two commands emit the full JSON report to stdout.
 
-The observed report is in `m1-pilot-report.json`. Each row contains the phase argv, exit code, matched output, test blob IDs and transplanted content hashes where applicable, exact diff hash, detector findings, bounded mutation results and elapsed seconds. For a control, `buggy_sha` identifies the candidate PR's landed revision and `fix_sha` is null. The [schema](case.schema.json) and [screening ledgers](selection/) describe the inputs.
+The original feasibility pilot report is in `m1-pilot-report.json`. Run comparisons from a clean checkout of the engine commit. Version 2 reports include that commit and its gates tree, count each mutation outcome separately, and summarize this selected sample with counts. JavaScript and TypeScript mutant trials now check Node syntax before running the test command. Each row contains the phase argv, exit code, matched output, test blob IDs and transplanted content hashes where applicable, exact diff hash, detector findings, bounded mutation results and elapsed seconds. For a control, `buggy_sha` identifies the candidate PR's landed revision and `fix_sha` is null. The [schema](case.schema.json) and [screening ledgers](selection/) describe the inputs.
 
 GitHub retains successful job and workflow conclusions for all 15 CI receipts. The individual job log endpoints returned HTTP 410. The runner checks the recorded test commands against the tested tree. The [CI workflow evidence](ci-workflows.json) traces each job to its test invocation. The local baseline and regression results were measured directly.

@@ -10,7 +10,7 @@ Antigravity, and Codex CLI with zero external dependencies (stdlib Python only):
      `ANTI_SLOP_ALLOW_TEST_EDIT=1` is set.
   2. Stop / post-edit diff gate (default): resolves the git repository root
      from `--repo-root` or stdin JSON (`cwd` / `workspacePaths[0]`), collects
-     staged + unstaged `git diff`, and runs `gates/diff_check.py`.
+     the session diff including commits and non-ignored untracked files, and runs `gates/diff_check.py`.
 
 Harness output contracts (`--harness {auto,claude,codex,antigravity}`):
   - Claude Code / Codex: exit 0 on pass; exit 2 + concise remediation on stderr
@@ -22,10 +22,9 @@ Harness output contracts (`--harness {auto,claude,codex,antigravity}`):
       * Stop: `{"decision": "allow"}` or `{"decision": "continue", "reason": "..."}`
 
 Built-in global-safety guards:
-  - Benchmark isolation: immediate no-op when `ANTI_SLOP_BENCHMARK_SUBJECT=1`
-    or when the target directory lies under an `antislop_*` temp workspace.
+  - Benchmark isolation: immediate no-op when `ANTI_SLOP_BENCHMARK_SUBJECT=1` is set.
   - Non-git graceful no-op: in diff-gate mode, non-git directories pass cleanly.
-  - Anti-loop Stop guard: immediately allows stop when `stop_hook_active` is
+  - After checking policy, the anti-loop guard allows stop when `stop_hook_active` is
     true (Claude/Codex), `continuationActive` is true (Antigravity), or
     `terminationReason` is present and not `"NO_TOOL_CALL"`.
 """
@@ -34,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -43,8 +43,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+
+_PKG_PARENT = str(Path(__file__).resolve().parents[2])
+if _PKG_PARENT not in sys.path:
+    sys.path.insert(0, _PKG_PARENT)
 
 HARNESS_CHOICES = ("auto", "claude", "codex", "antigravity")
 INSTALL_CHOICES = ("claude", "antigravity", "codex")
@@ -109,9 +114,6 @@ DEFAULT_MAX_CONSECUTIVE_BLOCKS = 3  # [Heuristic] Stop-hook loop circuit breaker
 
 
 def _import_diff_check() -> Any:
-    pkg_parent = str(Path(__file__).resolve().parents[2])
-    if pkg_parent not in sys.path:
-        sys.path.insert(0, pkg_parent)
     from gates import diff_check as _dc
 
     return _dc
@@ -233,7 +235,7 @@ def record_hook_telemetry(
     `ANTI_SLOP_TELEMETRY=1` is set. Never runs for benchmark subjects, never
     creates `.anti-slop/` unasked, and never blocks or fails a hook on OSError.
     """
-    if event not in TELEMETRY_EVENTS or _is_benchmark_subject(repo_root) or _env_falsy("ANTI_SLOP_TELEMETRY"):
+    if event not in TELEMETRY_EVENTS or _env_truthy("ANTI_SLOP_BENCHMARK_SUBJECT") or _env_falsy("ANTI_SLOP_TELEMETRY"):
         return False
 
     env_opt_in = _env_truthy("ANTI_SLOP_TELEMETRY")
@@ -244,6 +246,13 @@ def record_hook_telemetry(
         return False
 
     if not dir_exists and not env_opt_in:
+        return False
+
+    # Keep the hook's own log out of the diff while protecting all tracked policy files.
+    if subprocess.run(
+        ["git", "check-ignore", "-q", "--", ".anti-slop/telemetry.jsonl"], cwd=repo_root,
+        capture_output=True,
+    ).returncode != 0:
         return False
 
     eff_harness = harness if harness in ("claude", "codex", "antigravity") else "claude"
@@ -316,31 +325,6 @@ def _resolve_target_dir(
     return Path(repo_root_arg or ".").resolve()
 
 
-def _is_benchmark_subject(
-    target_dir: Path,
-    payload: Optional[Dict[str, Any]] = None,
-) -> bool:
-    """Return True when running inside an isolated anti-slop benchmark subject."""
-    if _env_truthy("ANTI_SLOP_BENCHMARK_SUBJECT"):
-        return True
-    candidates: List[Path] = [target_dir]
-    if isinstance(payload, dict):
-        cwd = payload.get("cwd")
-        if isinstance(cwd, str) and cwd.strip():
-            candidates.append(Path(cwd.strip()))
-        ws_paths = payload.get("workspacePaths")
-        if isinstance(ws_paths, list):
-            for ws in ws_paths:
-                if isinstance(ws, str) and ws.strip():
-                    candidates.append(Path(ws.strip()))
-    for cand in candidates:
-        if cand.name.startswith("antislop_") or any(
-            part.startswith("antislop_") for part in cand.parts
-        ):
-            return True
-    return False
-
-
 def _should_allow_stop_immediately(payload: Optional[Dict[str, Any]]) -> bool:
     """Anti-loop Stop guard for Claude Code, Codex, and Antigravity."""
     if not isinstance(payload, dict):
@@ -371,22 +355,24 @@ def _resolve_git_toplevel(target_dir: Path) -> Optional[Path]:
     return Path(top).resolve() if top else None
 
 
-def _normalize_candidate_path(raw: str, repo_root: Path) -> str:
+def _candidate_paths(raw: str, repo_root: Path, cwd: Path) -> Set[str]:
     cleaned = raw.strip().replace("\\", "/")
     if cleaned in ("", "/dev/null"):
-        return ""
-    candidate = Path(cleaned)
-    if candidate.is_absolute():
-        try:
-            rel = candidate.resolve().relative_to(repo_root.resolve())
-            cleaned = str(rel).replace("\\", "/")
-        except ValueError:
-            cleaned = str(candidate).replace("\\", "/")
-    if cleaned.startswith("a/") or cleaned.startswith("b/"):
-        cleaned = cleaned[2:]
-    while cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-    return cleaned
+        return set()
+    candidate = cwd / cleaned
+    lexical = Path(os.path.abspath(candidate))
+    # An absolute harness path may spell the worktree root through a symlink.
+    # Preserve the components below the root so an edit of a symlink entry is checked.
+    if not lexical.is_relative_to(repo_root):
+        for parent in lexical.parents:
+            if parent.resolve() == repo_root:
+                lexical = repo_root / lexical.relative_to(parent)
+                break
+    paths = (lexical, candidate.parent.resolve() / candidate.name, candidate.resolve())
+    return {
+        path.relative_to(repo_root).as_posix() if path.is_relative_to(repo_root) else path.as_posix()
+        for path in paths
+    }
 
 
 def _is_test_path(norm_path: str) -> bool:
@@ -482,6 +468,8 @@ def _run_pretooluse_detailed(
     allow_test_edit: bool = False,
     allow_protected_edit: bool = False,
     protect_paths: Optional[Sequence[str]] = None,
+    learned_rules: Optional[str | Path] = None,
+    baseline: str | None = None,
 ) -> Tuple[int, str, Dict[str, Any]]:
     empty_meta: Dict[str, Any] = {"ran": False, "codes": [], "file_exts": []}
     if not raw_json.strip():
@@ -500,21 +488,26 @@ def _run_pretooluse_detailed(
 
     dc = _import_diff_check()
     protected_compiled: List[Tuple[str, re.Pattern[str]]] = []
-    if not allow_protected_edit:
-        try:
-            protected_globs = dc.load_protected_paths(repo_root, protect_paths)
-        except ValueError as exc:
-            return 1, f"[anti-slop hook] Protected paths config error (non-blocking): {exc}", empty_meta
-        protected_compiled = dc._compile_protected_patterns(protected_globs)
+    try:
+        protected_globs, _ = dc.validate_worktree_policy(
+            repo_root, learned_rules=learned_rules, baseline=baseline, protect_paths=protect_paths,
+        )
+        if not allow_protected_edit:
+            protected_compiled = dc._compile_protected_patterns(protected_globs)
+    except (ValueError, OSError) as exc:
+        return 2, f"[anti-slop hook] Policy error: {exc}", empty_meta
 
     blocked_protected: List[Tuple[str, str]] = []
     blocked_tests: List[str] = []
-    for raw_path in edit_paths:
-        norm = _normalize_candidate_path(raw_path, repo_root)
-        if not norm:
-            continue
+    payload_cwd = payload.get("cwd")
+    cwd = Path(payload_cwd) if isinstance(payload_cwd, str) and Path(payload_cwd).is_absolute() else repo_root
+    try:
+        paths = {path for raw in edit_paths for path in _candidate_paths(raw, repo_root.resolve(), cwd)}
+    except (OSError, RuntimeError, ValueError) as exc:
+        return 2, f"[anti-slop hook] Unable to resolve edit path: {exc}", empty_meta
+    for norm in sorted(paths):
         if protected_compiled:
-            matched_glob = dc.match_protected_path(norm, protected_compiled)
+            matched_glob = dc.match_protected_path("./" + norm, protected_compiled)
             if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
                 blocked_protected.append((norm, matched_glob))
         if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
@@ -563,56 +556,44 @@ def run_pretooluse_check(
     return code, message
 
 
-def _collect_git_diff(repo_root: Path, *, staged_only: bool = False) -> Tuple[int, str, str]:
-    """Collect unified git diff (staged + unstaged) from repo_root."""
-    if staged_only:
-        proc = subprocess.run(
-            ["git", "diff", "--cached"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
+SESSION_POLICIES = (".anti-slop/protected-paths.json", ".anti-slop/learned/rules.json")
 
-    head_check = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if head_check.returncode == 0:
-        proc = subprocess.run(
-            ["git", "diff", "HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
 
-    # Unborn branch (no commits yet): combine staged + unstaged diffs.
-    staged = subprocess.run(
-        ["git", "diff", "--cached"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if staged.returncode != 0:
-        return staged.returncode, "", staged.stderr
-    unstaged = subprocess.run(
-        ["git", "diff"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if unstaged.returncode != 0:
-        return unstaged.returncode, "", unstaged.stderr
-    chunks = [chunk for chunk in (staged.stdout, unstaged.stdout) if chunk.strip()]
-    return 0, "\n".join(chunks), ""
+def _session_baseline(root: Path, harness: str, session_id: str, *, start: bool) -> str:
+    from gates.git_diff import git_output, head_or_empty_tree
+
+    # git-dir is per worktree; hash the untrusted harness ID before using it as a filename.
+    git_dir = Path(os.fsdecode(git_output(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    key = hashlib.sha256((harness + "\0" + session_id).encode()).hexdigest()
+    path = git_dir / "anti-slop-sessions" / key
+    if start and not path.exists():
+        state = {
+            "base": head_or_empty_tree(root),
+            "present": [name for name in SESSION_POLICIES if (root / name).is_file()],
+        }
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        # Publish a complete record once; a resume or concurrent start keeps the original baseline.
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as pending:
+            json.dump(state, pending)
+            pending.flush()
+            try:
+                os.link(pending.name, path)
+            except FileExistsError:
+                pass
+    if not path.is_file():
+        raise ValueError("Session baseline unavailable. Install the SessionStart hook and start a fresh session.")
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(state, dict) or not isinstance(state.get("base"), str) or not re.fullmatch(
+        r"(?:[0-9a-f]{40}|[0-9a-f]{64})", state["base"]
+    ):
+        raise ValueError("Invalid session baseline")
+    present = state.get("present")
+    if not isinstance(present, list) or any(item not in SESSION_POLICIES for item in present):
+        raise ValueError("Invalid session policy inventory")
+    for name in present:
+        if not (root / name).is_file():
+            raise ValueError(f"Policy present at session start is now missing: {name}")
+    return state["base"]
 
 
 def _format_remediation(payload: Dict[str, Any]) -> str:
@@ -633,6 +614,7 @@ def _run_diff_gate_detailed(
     *,
     repo_root: Path,
     diff_text: Optional[str] = None,
+    baseline: str | None = None,
     staged_only: bool = False,
     allow_test_edit: bool = False,
     allow_protected_edit: bool = False,
@@ -648,17 +630,21 @@ def _run_diff_gate_detailed(
         if toplevel is None:
             return 0, "", {"ran": False, "repo_root": repo_root, "codes": [], "file_exts": []}
         repo_root = toplevel
-        rc, collected, git_err = _collect_git_diff(repo_root, staged_only=staged_only)
-        if rc != 0:
-            detail = git_err.strip() or f"git diff exited {rc}"
-            return (
-                1,
-                f"[anti-slop hook] Unable to read git diff in {repo_root}: {detail}",
-                {"ran": False, "repo_root": repo_root, "codes": [], "file_exts": []},
-            )
-        diff_text = collected
+        from gates.git_diff import working_tree_diff
+
+        try:
+            diff_text = working_tree_diff(repo_root, staged_only=staged_only, baseline=baseline)
+        except (ValueError, OSError) as exc:
+            return 2, f"[anti-slop hook] Cannot inspect session diff: {exc}", {"ran": False}
     elif toplevel is not None:
         repo_root = toplevel
+
+    try:
+        _, effective_learned_rules = _import_diff_check().validate_worktree_policy(
+            repo_root, learned_rules=learned_rules, baseline=baseline, protect_paths=protect_paths,
+        )
+    except (ValueError, OSError) as exc:
+        return 2, f"[anti-slop hook] Policy error: {exc}", {"ran": False}
 
     if not diff_text.strip():
         return 0, "", {"ran": False, "repo_root": repo_root, "codes": [], "file_exts": []}
@@ -690,13 +676,6 @@ def _run_diff_gate_detailed(
         if max_files is not None:
             cmd.extend(["--max-files", str(max_files)])
 
-    effective_learned_rules: Optional[Path] = None
-    if learned_rules is not None:
-        effective_learned_rules = Path(learned_rules)
-    else:
-        default_store = repo_root / ".anti-slop" / "learned" / "rules.json"
-        if default_store.is_file():
-            effective_learned_rules = default_store
     if effective_learned_rules is not None:
         cmd.extend(["--learned-rules", str(effective_learned_rules)])
 
@@ -712,22 +691,11 @@ def _run_diff_gate_detailed(
     try:
         payload = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        if proc.returncode == 0:
-            return 0, "", unrun_meta
         detail = (proc.stderr or proc.stdout).strip() or f"diff_check.py exited {proc.returncode}"
-        return 1, f"[anti-slop hook] Diff gate error (non-blocking): {detail}", unrun_meta
-
-    if not isinstance(payload, dict):
-        if proc.returncode == 0:
-            return 0, "", unrun_meta
-        return (
-            1,
-            "[anti-slop hook] Diff gate error (non-blocking): unexpected JSON payload from diff_check.py",
-            unrun_meta,
-        )
-
-    if "error" in payload and "errors" not in payload:
-        return 1, f"[anti-slop hook] Diff gate error (non-blocking): {payload['error']}", unrun_meta
+        return 2, f"[anti-slop hook] Diff gate returned no valid result: {detail}", unrun_meta
+    if not isinstance(payload, dict) or not isinstance(payload.get("ok"), bool):
+        detail = payload.get("error") if isinstance(payload, dict) else "unexpected JSON"
+        return 2, f"[anti-slop hook] Diff gate error: {detail}", unrun_meta
 
     errors_list = payload.get("errors") or []
     warnings_list = payload.get("warnings") or []
@@ -878,8 +846,8 @@ def _build_install_commands(
     allow_test_edit: bool = False,
 ) -> Tuple[str, str]:
     suffix = " --allow-test-edit" if allow_test_edit else ""
-    pre_cmd = f"{base_cmd} --harness {target} --stdin-tool-json{suffix}"
-    diff_cmd = f"{base_cmd} --harness {target} --no-budget{suffix}"
+    pre_cmd = f"{base_cmd} --harness {target} --stdin-tool-json --require-session{suffix}"
+    diff_cmd = f"{base_cmd} --harness {target} --no-budget --require-session{suffix}"
     return pre_cmd, diff_cmd
 
 
@@ -984,16 +952,13 @@ def _merge_install_config(
         else:
             raise ValueError("Expected top-level 'hooks' field to be a JSON object.")
 
-        if target == "claude":
-            events: Tuple[Tuple[str, Optional[str], str], ...] = (
-                ("PreToolUse", CLAUDE_PRETOOL_MATCHER, pre_cmd),
-                ("Stop", None, diff_cmd),
-            )
-        else:
-            events = (
-                ("PreToolUse", CODEX_EDIT_MATCHER, pre_cmd),
-                ("PostToolUse", CODEX_EDIT_MATCHER, diff_cmd),
-            )
+        events = [
+            ("SessionStart", None, f"{base_cmd} --harness {target} --session-start"),
+            ("PreToolUse", CLAUDE_PRETOOL_MATCHER if target == "claude" else CODEX_EDIT_MATCHER, pre_cmd),
+            ("Stop", None, diff_cmd),
+        ]
+        if target == "codex":
+            events.append(("PostToolUse", CODEX_EDIT_MATCHER, diff_cmd))
 
         for event_name, matcher, cmd in events:
             raw_list = hooks_dict.get(event_name)
@@ -1025,6 +990,8 @@ def _merge_install_config(
                 ],
             }
         ]
+        start_cmd = f"{base_cmd} --harness antigravity --session-start"
+        desired_start = [{"type": "command", "command": start_cmd, "timeout": 15}]
         desired_stop = [
             {
                 "type": "command",
@@ -1043,6 +1010,7 @@ def _merge_install_config(
         existing_block = updated.get(hook_key)
         if existing_block is None:
             updated[hook_key] = {
+                "SessionStart": desired_start,
                 "PreToolUse": desired_pre,
                 "Stop": desired_stop,
             }
@@ -1066,28 +1034,22 @@ def _merge_install_config(
             else:
                 raise ValueError(f"Expected '{hook_key}.PreToolUse' to be a JSON list.")
 
-            raw_stop = new_block.get("Stop")
-            if raw_stop is None:
-                new_block["Stop"] = desired_stop
-            elif isinstance(raw_stop, list):
-                new_stop: List[Any] = []
-                found_stop = False
-                for handler in raw_stop:
+            for name, desired in (("SessionStart", desired_start), ("Stop", desired_stop)):
+                handlers = new_block.get(name, [])
+                if not isinstance(handlers, list):
+                    raise ValueError(f"Expected '{hook_key}.{name}' to be a JSON list.")
+                merged = []
+                found = False
+                for handler in handlers:
                     if isinstance(handler, dict) and _is_antislop_hook_command(handler.get("command")):
-                        if not found_stop:
-                            found_stop = True
-                            patched = copy.deepcopy(handler)
-                            patched["type"] = "command"
-                            patched["command"] = diff_cmd
-                            patched.setdefault("timeout", 15)
-                            new_stop.append(patched)
+                        if not found:
+                            merged.append({**desired[0], **handler, "command": desired[0]["command"]})
+                            found = True
                     else:
-                        new_stop.append(handler)
-                if not found_stop:
-                    new_stop.append(desired_stop[0])
-                new_block["Stop"] = new_stop
-            else:
-                raise ValueError(f"Expected '{hook_key}.Stop' to be a JSON list.")
+                        merged.append(handler)
+                if not found:
+                    merged.extend(desired)
+                new_block[name] = merged
 
             updated[hook_key] = new_block
         else:
@@ -1222,8 +1184,8 @@ def _run_install_cli(target: str, *, dry_run: bool, allow_test_edit: bool) -> in
 
     if target == "codex":
         print(
-            "Note: Codex blocking Stop-hook parity lags Claude Code/Antigravity; "
-            "pair hooks with execpolicy rules and CI diff gates (see gates/hooks/codex-execpolicy.example.md)."
+            "Codex installs SessionStart, PreToolUse, PostToolUse, and Stop handlers. "
+            "Review and trust the new hook definitions before starting a session."
         )
 
     return 0
@@ -1276,6 +1238,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="PreToolUse mode: read tool-invocation JSON from stdin and block unauthorized tests/ edits.",
     )
+    parser.add_argument("--session-start", action="store_true", help="Capture the starting Git revision for the harness session.")
+    parser.add_argument("--require-session", action="store_true", help="Block when the harness session ID or its starting revision is missing.")
     parser.add_argument(
         "--diff",
         default=None,
@@ -1378,19 +1342,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     harness = detect_harness(args.harness, stdin_payload)
     target_dir = _resolve_target_dir(args.repo_root, stdin_payload)
 
-    if _is_benchmark_subject(target_dir, stdin_payload):
+    if _env_truthy("ANTI_SLOP_BENCHMARK_SUBJECT"):
         return _emit_result(harness=harness, mode=mode, code=0, message="")
 
+    effective_root = _resolve_git_toplevel(target_dir)
+    payload = stdin_payload or {}
+    session_id = payload.get("session_id") or payload.get("conversationId")
+    baseline = None
+    if effective_root is not None and (args.require_session or args.session_start or session_id):
+        try:
+            if not isinstance(session_id, str) or not session_id.strip():
+                raise ValueError("Session baseline requires a harness session ID")
+            baseline = _session_baseline(effective_root, harness, session_id, start=args.session_start)
+        except (OSError, ValueError) as exc:
+            return _emit_result(harness=harness, mode=mode, code=2, message=f"[anti-slop hook] {exc}")
+    if args.session_start:
+        if harness == "antigravity":
+            print("{}")
+        return 0
+
     if mode == "stop" and _should_allow_stop_immediately(stdin_payload):
+        if effective_root is not None:
+            try:
+                _import_diff_check().validate_worktree_policy(
+                    effective_root, learned_rules=args.learned_rules, baseline=baseline,
+                )
+            except (OSError, ValueError) as exc:
+                return _emit_result(harness=harness, mode=mode, code=2, message=f"[anti-slop hook] Policy error: {exc}")
+        if harness == "codex" and payload.get("hook_event_name") == "Stop":
+            print("{}")
         return _emit_result(harness=harness, mode=mode, code=0, message="")
 
     allow_test_edit = args.allow_test_edit or _env_truthy("ANTI_SLOP_ALLOW_TEST_EDIT")
     allow_protected_edit = args.allow_protected_edit or _env_truthy("ANTI_SLOP_ALLOW_PROTECTED_EDIT")
 
     if args.stdin_tool_json:
-        effective_root = _resolve_git_toplevel(target_dir) or target_dir
+        effective_root = effective_root or target_dir
         code, message, meta = _run_pretooluse_detailed(
             raw_stdin,
+            baseline=baseline,
+            learned_rules=args.learned_rules,
             repo_root=effective_root,
             allow_test_edit=allow_test_edit,
             allow_protected_edit=allow_protected_edit,
@@ -1416,6 +1407,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             repo_root=target_dir,
             diff_text=diff_text,
             staged_only=args.staged_only,
+            baseline=baseline,
             allow_test_edit=allow_test_edit,
             allow_protected_edit=allow_protected_edit,
             protect_paths=args.protect_paths,
@@ -1445,6 +1437,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 file_exts=meta["file_exts"],
             )
 
+    if harness == "codex" and payload.get("hook_event_name") == "Stop" and code == 0:
+        print("{}")
     return _emit_result(harness=harness, mode=mode, code=code, message=message)
 
 

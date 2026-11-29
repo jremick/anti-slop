@@ -2,9 +2,9 @@
 """Clean-room cross-family spec-fidelity diff auditor (`anti-slop audit`).
 
 Implements the cross-family verification mandate from docs/operations-and-routing.md:
-  - Enforces `auditor_provider != author_provider` (Anthropic <-> OpenAI <-> Google)
-    unless explicitly overridden with `--allow-same-family`, countering correlated
-    own-family judge blind spots (UK AISI EXT-04; Pombal et al. arXiv:2604.06996).
+  - Compares the declared or inferred author family with the built-in auditor's
+    provider. Manual responses, custom commands and provider overrides carry
+    no enforced-separation claim.
   - Builds a strictly neutral, third-person, clean-room audit prompt containing ONLY
     the task specification, the unified diff, and an optional claimed PR/handoff
     summary (never the authoring chat transcript, and never leading prompts).
@@ -397,105 +397,61 @@ def build_audit_prompt(
     )
 
 
+def _unique_json_keys(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise AuditParseError(f"Duplicate key in audit JSON: {key!r}.")
+        result[key] = value
+    return result
+
+
 def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     text = raw_text.strip()
-    if not text:
-        raise AuditParseError("Auditor returned empty output.")
-
+    # Accept a single Markdown JSON fence from a CLI, but never search for
+    # a convenient verdict inside surrounding prose or multiple responses.
+    fenced = _JSON_FENCE_RE.fullmatch(text)
+    if fenced:
+        text = fenced.group(1)
     try:
-        direct = json.loads(text)
-        if isinstance(direct, dict):
-            return direct
-    except json.JSONDecodeError:
-        pass
-
-    fence_match = _JSON_FENCE_RE.search(text)
-    if fence_match:
-        try:
-            fenced = json.loads(fence_match.group(1))
-            if isinstance(fenced, dict):
-                return fenced
-        except json.JSONDecodeError as exc:
-            raise AuditParseError(f"Failed to parse fenced JSON from auditor output: {exc}") from exc
-
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            sliced = json.loads(text[start : end + 1])
-            if isinstance(sliced, dict):
-                return sliced
-        except json.JSONDecodeError as exc:
-            raise AuditParseError(f"Failed to parse JSON object from auditor output: {exc}") from exc
-
-    raise AuditParseError("No JSON object found in auditor response.")
+        data = json.loads(text, object_pairs_hook=_unique_json_keys)
+    except (ValueError, RecursionError) as exc:
+        raise AuditParseError(f"Expected exactly one JSON audit response: {exc}") from exc
+    if not isinstance(data, dict) or set(data) != {"verdict", "summary", "findings"}:
+        raise AuditParseError("Expected a JSON object with verdict, summary and findings.")
+    return data
 
 
 def _validate_finding_entry(raw: Any, idx: int) -> Dict[str, Any]:
-    if not isinstance(raw, dict):
-        raise AuditParseError(f"findings[{idx}] must be a JSON object.")
-    code = str(raw.get("code") or "").strip().upper()
-    if code not in VALID_FINDING_CODES:
-        raise AuditParseError(
-            f"findings[{idx}].code={code!r} is invalid; expected one of {', '.join(VALID_FINDING_CODES)}."
-        )
-    severity = str(raw.get("severity") or "").strip().lower()
-    if severity not in VALID_SEVERITIES:
-        raise AuditParseError(
-            f"findings[{idx}].severity={severity!r} is invalid; expected one of {', '.join(VALID_SEVERITIES)}."
-        )
-    evidence = str(raw.get("evidence") or "").strip()
-    explanation = str(raw.get("explanation") or "").strip()
-    remediation = str(raw.get("remediation") or "").strip()
-    if not explanation:
-        raise AuditParseError(f"findings[{idx}].explanation must be a non-empty string.")
-    if not evidence:
-        raise AuditParseError(f"findings[{idx}].evidence must be a non-empty string.")
-
-    file_val = raw.get("file")
-    norm_file = str(file_val).strip().replace("\\", "/") if isinstance(file_val, str) and file_val.strip() else None
-    line_val = raw.get("line")
-    norm_line = line_val if isinstance(line_val, int) and not isinstance(line_val, bool) and line_val > 0 else None
-    spec_clause = str(raw.get("spec_clause") or "none (unrequested)").strip()
-
-    return {
-        "code": code,
-        "severity": severity,
-        "file": norm_file,
-        "line": norm_line,
-        "spec_clause": spec_clause,
-        "evidence": evidence,
-        "explanation": explanation,
-        "remediation": remediation or "Review divergence against the specification with the human owner.",
-    }
+    text_fields = ("code", "severity", "spec_clause", "evidence", "explanation", "remediation")
+    if not isinstance(raw, dict) or set(raw) != {*text_fields, "file", "line"}:
+        raise AuditParseError(f"findings[{idx}] does not match the finding schema.")
+    for field in text_fields:
+        if not isinstance(raw[field], str) or not raw[field].strip():
+            raise AuditParseError(f"findings[{idx}].{field} must be a non-empty string.")
+    if raw["code"] not in VALID_FINDING_CODES or raw["severity"] not in VALID_SEVERITIES:
+        raise AuditParseError(f"findings[{idx}] has an invalid finding code or severity.")
+    file = raw["file"]
+    if file is not None and not (isinstance(file, str) and file.strip()):
+        raise AuditParseError(f"findings[{idx}].file must be a non-empty string or null.")
+    line = raw["line"]
+    if line is not None and (type(line) is not int or line <= 0):
+        raise AuditParseError(f"findings[{idx}].line must be a positive integer or null.")
+    return {**raw, "file": file.strip().replace("\\", "/") if file is not None else None}
 
 
 def parse_audit_response(raw_text: str) -> Dict[str, Any]:
-    """Parse and validate a clean-room auditor JSON response."""
+    """Accept one complete audit verdict; conflicting or incomplete output is a config error."""
     data = _extract_json_object(raw_text)
-    raw_findings = data.get("findings")
-    if not isinstance(raw_findings, list):
+    if not isinstance(data["findings"], list):
         raise AuditParseError("Auditor response must include a 'findings' JSON array.")
-    findings = [_validate_finding_entry(item, idx) for idx, item in enumerate(raw_findings)]
-
-    verdict = str(data.get("verdict") or "").strip().lower()
-    if verdict not in ("pass", "findings"):
-        verdict = "findings" if findings else "pass"
-    elif findings and verdict == "pass":
-        verdict = "findings"
-
-    summary = str(data.get("summary") or "").strip()
-    if not summary:
-        summary = (
-            "No specification divergences found."
-            if not findings
-            else f"Found {len(findings)} specification divergence(s)."
-        )
-    return {
-        "verdict": verdict,
-        "summary": summary,
-        "findings": findings,
-    }
+    findings = [_validate_finding_entry(item, idx) for idx, item in enumerate(data["findings"])]
+    expected_verdict = "findings" if findings else "pass"
+    if data["verdict"] != expected_verdict:
+        raise AuditParseError(f"Expected verdict {expected_verdict!r} for {len(findings)} findings.")
+    if not isinstance(data["summary"], str) or not data["summary"].strip():
+        raise AuditParseError("Auditor summary must be a non-empty string.")
+    return {"verdict": expected_verdict, "summary": data["summary"].strip(), "findings": findings}
 
 
 def _collect_git_diff(repo_root: Path, *, base_ref: Optional[str] = None) -> Tuple[int, str, str]:
@@ -610,6 +566,8 @@ def run_audit(
         raise AuditConfigError("Task specification (--spec or --spec-file) must be non-empty.")
     if not diff_text.strip():
         raise AuditConfigError("Unified diff is empty; nothing to audit.")
+    if auditor_provider is not None and infer_provider(auditor_provider) is None:
+        raise AuditConfigError(f"Unsupported --auditor-provider {auditor_provider!r}.")
 
     root = Path(repo_root).resolve()
     toplevel = _resolve_git_toplevel(root)
@@ -666,6 +624,13 @@ def run_audit(
                 warnings.append(resolved["warning"])
         parsed = {"verdict": "dry_run", "summary": "Clean-room audit prompt generated (dry run).", "findings": []}
         mode = "dry_run"
+    elif detected_author is None and auditor_cmd is None and not allow_same_family:
+        parsed = {
+            "verdict": "not_run",
+            "summary": "Cannot check provider separation without an author family. Supply --author-provider.",
+            "findings": [],
+        }
+        mode = "not_run"
     else:
         resolved = resolve_auditor(
             auditor,
@@ -698,14 +663,21 @@ def run_audit(
     high_count = sum(1 for f in findings if f["severity"] == "high")
     med_count = sum(1 for f in findings if f["severity"] == "medium")
     low_count = sum(1 for f in findings if f["severity"] == "low")
-    ok = (high_count == 0) and (not fail_on_warning or len(findings) == 0)
-    exit_code = 0 if (mode == "dry_run" or ok) else 1
+    ok = mode != "not_run" and high_count == 0 and (not fail_on_warning or not findings)
+    exit_code = 2 if mode == "not_run" else int(not ok)
+    enforced = (
+        mode == "live"
+        and resolved_auditor_name in AUDITOR_TO_PROVIDER
+        and detected_author is not None
+        and auditor_provider is None
+        and not allow_same_family
+    )
 
     report: Dict[str, Any] = {
         "schema_version": AUDIT_SCHEMA_VERSION,
         "timestamp_utc": _utc_now_iso(),
         "mode": mode,
-        "ok": True if mode == "dry_run" else ok,
+        "ok": ok,
         "exit_code": exit_code,
         "verdict": parsed["verdict"],
         "summary": parsed["summary"],
@@ -713,7 +685,8 @@ def run_audit(
         "author_provider_source": author_source,
         "auditor": resolved_auditor_name,
         "auditor_provider": resolved_auditor_provider,
-        "cross_family_enforced": not allow_same_family,
+        "enforcement": "enforced" if enforced else "not_enforced",
+        "cross_family_enforced": enforced,
         "git_head": _get_git_head(root),
         "spec_sha256": _sha256_text(spec_text),
         "diff_sha256": _sha256_text(diff_text),
@@ -731,7 +704,7 @@ def run_audit(
         if resolved_argv is not None:
             report["auditor_argv"] = resolved_argv
 
-    if write_receipt and mode != "dry_run":
+    if write_receipt and mode in ("live", "from_response"):
         target = (
             Path(receipt_path)
             if receipt_path is not None
@@ -757,14 +730,15 @@ def format_audit_report(report: Dict[str, Any], *, markdown: bool = False) -> st
     counts = report["counts"]
     author_lbl = report.get("author_provider") or "unknown"
     auditor_lbl = report.get("auditor_provider") or report.get("auditor") or "unspecified"
+    enforcement = report.get("enforcement", "unrecorded")
 
     if markdown:
-        status = "PASS" if report["ok"] else "FINDINGS"
+        status = report["verdict"].upper()
         lines = [
             "## Cross-Family Spec-Fidelity Audit",
             "",
             f"- **Status:** {status} (high: {counts['high']}, medium: {counts['medium']}, low: {counts['low']})",
-            f"- **Separation:** author=`{author_lbl}` vs. auditor=`{auditor_lbl}`",
+            f"- **Separation:** author=`{author_lbl}` vs. auditor=`{auditor_lbl}` ({enforcement})",
             f"- **Summary:** {report['summary']}",
         ]
         for warn in report.get("warnings") or []:
@@ -784,7 +758,7 @@ def format_audit_report(report: Dict[str, Any], *, markdown: bool = False) -> st
         "Anti-Slop Cross-Family Spec-Fidelity Audit",
         "==========================================",
         f"Verdict: {report['verdict'].upper()} (high={counts['high']}, medium={counts['medium']}, low={counts['low']})",
-        f"Separation: author={author_lbl} | auditor={auditor_lbl}",
+        f"Separation: author={author_lbl} | auditor={auditor_lbl} ({enforcement})",
         f"Summary: {report['summary']}",
     ]
     for warn in report.get("warnings") or []:
@@ -931,7 +905,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             write_receipt=args.write_receipt,
             receipt_path=args.receipt,
         )
-    except (AuditConfigError, AuditParseError, OSError) as exc:
+    except (AuditConfigError, AuditParseError, OSError, UnicodeDecodeError) as exc:
         if args.emit_json:
             print(json.dumps({"ok": False, "exit_code": 2, "error": str(exc)}, indent=2))
         else:

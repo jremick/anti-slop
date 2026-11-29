@@ -46,13 +46,33 @@ For per-repository Codex hooks that work in any external repo (without assuming 
 ```json
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --session-start; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --session-start; fi"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "apply_patch|edit_file|write_file|Edit|Write",
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --stdin-tool-json; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --stdin-tool-json; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --stdin-tool-json --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --stdin-tool-json --require-session; fi"
           }
         ]
       }
@@ -63,7 +83,7 @@ For per-repository Codex hooks that work in any external repo (without assuming 
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi"
           }
         ]
       }
@@ -74,17 +94,6 @@ For per-repository Codex hooks that work in any external repo (without assuming 
 
 Pair `PostToolUse` with deterministic tool exit-code logging rather than trusting narrative summaries (raw API GPT-6.2 calls lack Codex's blocker-deception prompt mitigation; see `docs/evidence.md` `OAI-01` and `EXT-13`).
 
-## 3. Mandatory `Stop`-Hook Parity Reminder
+## 3. End-of-turn verification
 
-Blocking `Stop` hook parity in Codex CLI still lags Claude Code and Antigravity. Do **not** rely on agent-turn hooks alone to catch stub placeholders, diff budget overruns, or unverified completions on GPT-6.2 runs:
-
-1. Require an explicit `Verify Command` in every GPT-6.2 task brief (`D-AST-2` / `D-SOL-2` in `gates/model_deltas.json`).
-2. Run `anti-slop-diff` in CI (`action.yml` / `gates/ci-ratchet.yml`) or in your outer harness wrapper after Codex exits:
-
-```bash
-# Portable across any repository (no local clone required)
-git diff HEAD | uvx --from git+https://github.com/jremick/anti-slop anti-slop-diff --diff - --repo-root .
-
-# Or using a vendored local checkout of gates/diff_check.py
-git diff HEAD | python3 -B gates/diff_check.py --diff - --repo-root .
-```
+The installer registers a `Stop` handler so changes committed between edit-tool calls are inspected before the turn ends. Codex can ask for another turn on exit 2. The hook permits a subsequent Stop marked `stop_hook_active` to avoid retry loops. Protect the final check with CI when a merge requires independent enforcement. [Codex hook contracts](https://developers.openai.com/codex/hooks)

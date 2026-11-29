@@ -26,7 +26,7 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 from gates import diff_check as _dc  # noqa: E402
-from gates import learn as _learn  # noqa: E402
+from gates.git_diff import git_output, working_tree_diff  # noqa: E402
 from gates import structural as _struct  # noqa: E402
 
 
@@ -421,20 +421,6 @@ def _attach_explanations(findings: Sequence[Dict[str, Any]]) -> List[Dict[str, A
     return enriched
 
 
-def _resolve_learned_store(
-    repo_root: Optional[Path | str],
-    learned_rules: Optional[Path | str],
-) -> Tuple[Optional[Path], bool]:
-    """Return (store_path, explicit). Explicit paths fail closed if missing; default path is optional."""
-    if learned_rules is not None:
-        return Path(learned_rules), True
-    if repo_root is not None:
-        default_p = _learn.default_store_path(repo_root)
-        if default_p.is_file():
-            return default_p, False
-    return None, False
-
-
 def review_diff(
     diff_text: str,
     *,
@@ -448,6 +434,7 @@ def review_diff(
     strict_structural: bool = False,
     pr_body: Optional[str] = None,
     learned_rules: Optional[Path | str] = None,
+    policy_root: Optional[Path] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
     max_func_lines: int = _struct.DEFAULT_MAX_FUNC_LINES,
@@ -466,6 +453,8 @@ def review_diff(
         max_files=max_files,
         pr_body=pr_body,
         strict_prose=strict_prose,
+        policy_root=policy_root,
+        learned_rules=learned_rules,
         protect_paths=protect_paths,
         allow_protected_edit=allow_protected_edit,
     )
@@ -481,17 +470,6 @@ def review_diff(
 
     errors = list(base["errors"]) + list(struct_res["errors"])
     warnings = list(base["warnings"]) + list(struct_res["warnings"])
-
-    store, explicit_store = _resolve_learned_store(repo_root, learned_rules)
-    if store is not None:
-        l_res = _learn.check_learned_rules_in_diff(
-            diff_text,
-            store,
-            repo_root=repo_root,
-            require_exists=explicit_store,
-        )
-        errors.extend(l_res["errors"])
-        warnings.extend(l_res["warnings"])
 
     enriched_errors = _attach_explanations(errors)
     enriched_warnings = _attach_explanations(warnings)
@@ -518,6 +496,7 @@ def review_files(
     strict_structural: bool = False,
     pr_body: Optional[str] = None,
     learned_rules: Optional[Path | str] = None,
+    policy_root: Optional[Path] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
     max_func_lines: int = _struct.DEFAULT_MAX_FUNC_LINES,
@@ -533,6 +512,8 @@ def review_files(
         no_budget=no_budget,
         pr_body=pr_body,
         strict_prose=strict_prose,
+        policy_root=policy_root,
+        learned_rules=learned_rules,
         protect_paths=protect_paths,
         allow_protected_edit=allow_protected_edit,
     )
@@ -546,17 +527,6 @@ def review_files(
     )
     errors = list(base["errors"]) + list(struct_res["errors"])
     warnings = list(base["warnings"]) + list(struct_res["warnings"])
-
-    store, explicit_store = _resolve_learned_store(repo_root, learned_rules)
-    if store is not None:
-        l_res = _learn.check_learned_rules_in_files(
-            files,
-            store,
-            repo_root=repo_root,
-            require_exists=explicit_store,
-        )
-        errors.extend(l_res["errors"])
-        warnings.extend(l_res["warnings"])
 
     enriched_errors = _attach_explanations(errors)
     enriched_warnings = _attach_explanations(warnings)
@@ -637,47 +607,6 @@ def format_plain_english(report: Dict[str, Any], *, markdown: bool = False) -> s
     return "\n".join(lines).rstrip()
 
 
-def _synthesize_untracked_diffs(repo_root: Path) -> str:
-    """Build unified new-file diff chunks for untracked non-ignored code and Markdown files."""
-    proc = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=repo_root,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout:
-        return ""
-    chunks: List[str] = []
-    for raw_rel in proc.stdout.decode("utf-8", errors="replace").split("\0"):
-        rel = _dc._normalize_relpath(raw_rel)
-        if not rel:
-            continue
-        if not (_dc._is_code_path(rel) or _dc._is_markdown_path(rel)):
-            continue
-        parts = Path(rel).parts
-        if any(p in _struct.EXCLUDED_SCAN_DIRS for p in parts):
-            continue
-        disk_path = repo_root / rel
-        if not disk_path.is_file():
-            continue
-        try:
-            text = disk_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        lines = text.splitlines()
-        if not lines:
-            continue
-        body = "".join(f"+{ln}\n" for ln in lines)
-        chunks.append(
-            f"diff --git a/{rel} b/{rel}\n"
-            f"--- /dev/null\n"
-            f"+++ b/{rel}\n"
-            f"@@ -0,0 +1,{len(lines)} @@\n"
-            f"{body}"
-        )
-    return "".join(chunks)
-
-
 def _resolve_git_toplevel(target_dir: Path) -> Optional[Path]:
     """Return resolved git worktree root for target_dir, or None if not in a git repo."""
     if not target_dir.is_dir():
@@ -696,70 +625,20 @@ def _resolve_git_toplevel(target_dir: Path) -> Optional[Path]:
 
 
 def _collect_git_diff(
-    repo_root: Path,
-    *,
-    base_ref: Optional[str] = None,
-    include_untracked: bool = True,
+    repo_root: Path, *, base_ref: Optional[str] = None, include_untracked: bool = True,
 ) -> Tuple[int, str, str]:
-    if base_ref:
-        proc = subprocess.run(
-            ["git", "diff", "--unified=3", f"{base_ref}...HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
-
-    head = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if head.returncode == 0:
-        proc = subprocess.run(
-            ["git", "diff", "--unified=3", "HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            return proc.returncode, proc.stdout, proc.stderr
-        diff_text = proc.stdout
-        git_err = proc.stderr
-    else:
-        staged = subprocess.run(
-            ["git", "diff", "--cached", "--unified=3"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if staged.returncode != 0:
-            return staged.returncode, staged.stdout, staged.stderr
-        unstaged = subprocess.run(
-            ["git", "diff", "--unified=3"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if unstaged.returncode != 0:
-            return unstaged.returncode, unstaged.stdout, unstaged.stderr
-        chunks = [chunk for chunk in (staged.stdout, unstaged.stdout) if chunk.strip()]
-        diff_text = "\n".join(chunks)
-        git_err = unstaged.stderr or staged.stderr
-
-    if include_untracked:
-        untracked = _synthesize_untracked_diffs(repo_root)
-        if untracked:
-            if diff_text and not diff_text.endswith("\n"):
-                diff_text += "\n"
-            diff_text += untracked
-    return 0, diff_text, git_err
+    """Collect the diff selected by the review and mutate CLIs."""
+    try:
+        if base_ref is None:
+            diff = working_tree_diff(repo_root, include_untracked=include_untracked)
+        else:
+            base = git_output(repo_root, "rev-parse", "--verify", "--end-of-options",
+                              f"{base_ref}^{{commit}}").decode().strip()
+            diff = git_output(repo_root, "diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+                              "--dst-prefix=b/", f"{base}...HEAD", "--").decode(errors="replace")
+    except (OSError, ValueError) as exc:
+        return 2, "", str(exc)
+    return 0, diff, ""
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -822,48 +701,45 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             target_files.append(raw_f)
         allow_test_edit = not args.lock_tests
 
-        if target_files:
-            report = review_files(
-                target_files,
-                repo_root=root,
-                allow_test_edit=allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                strict_structural=args.strict_structural,
-                pr_body=pr_body,
-                learned_rules=args.learned_rules,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
-        else:
-            if args.diff is not None:
-                diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
-            elif args.base is not None:
-                rc, diff_text, git_err = _collect_git_diff(root, base_ref=args.base)
-                if rc != 0:
-                    print(f"error: unable to read git diff in {root}: {git_err.strip()}", file=sys.stderr)
-                    return 2
+        with _dc.policy_snapshot(root, args.base, args.learned_rules) as (policy_root, learned_rules, base):
+            if target_files:
+                report = review_files(
+                    target_files,
+                    repo_root=root,
+                    allow_test_edit=allow_test_edit,
+                    allow_test_skip=args.allow_test_skip,
+                    strict_structural=args.strict_structural,
+                    pr_body=pr_body,
+                    learned_rules=learned_rules,
+                    policy_root=policy_root,
+                    protect_paths=args.protect_paths,
+                    allow_protected_edit=args.allow_protected_edit,
+                )
             else:
-                piped = "" if sys.stdin.isatty() else sys.stdin.read()
-                if piped.strip():
-                    diff_text = piped
+                if args.diff is not None:
+                    diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
                 else:
-                    rc, diff_text, git_err = _collect_git_diff(
-                        root, include_untracked=not args.no_untracked
-                    )
-                    if rc != 0:
-                        print(f"error: unable to read git diff in {root}: {git_err.strip()}", file=sys.stderr)
-                        return 2
-            report = review_diff(
-                diff_text,
-                repo_root=root,
-                allow_test_edit=allow_test_edit,
-                allow_test_skip=args.allow_test_skip,
-                strict_structural=args.strict_structural,
-                pr_body=pr_body,
-                learned_rules=args.learned_rules,
-                protect_paths=args.protect_paths,
-                allow_protected_edit=args.allow_protected_edit,
-            )
+                    diff_text = ""
+                    if base is None and not sys.stdin.isatty():
+                        diff_text = sys.stdin.read()
+                    if not diff_text.strip():
+                        rc, diff_text, error = _collect_git_diff(
+                            root, base_ref=base, include_untracked=not args.no_untracked,
+                        )
+                        if rc:
+                            raise ValueError(f"Cannot collect git diff: {error}")
+                report = review_diff(
+                    diff_text,
+                    repo_root=root,
+                    allow_test_edit=allow_test_edit,
+                    allow_test_skip=args.allow_test_skip,
+                    strict_structural=args.strict_structural,
+                    pr_body=pr_body,
+                    learned_rules=learned_rules,
+                    policy_root=policy_root,
+                    protect_paths=args.protect_paths,
+                    allow_protected_edit=args.allow_protected_edit,
+                )
     except (OSError, ValueError) as exc:
         if args.emit_json:
             print(json.dumps({"ok": False, "error": str(exc)}, indent=2))

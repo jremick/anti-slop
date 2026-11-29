@@ -171,7 +171,7 @@ class UnifiedCliAndSkillTests(unittest.TestCase):
         # 7. verify (--help dispatch and live ad-hoc CLI check)
         proc_ver_help = self._run_cli("verify", "--help")
         self.assertEqual(proc_ver_help.returncode, 0, msg=proc_ver_help.stderr)
-        self.assertIn("--check-receipt", proc_ver_help.stdout)
+        self.assertIn("--check-checksum", proc_ver_help.stdout)
 
         proc_ver_live = self._run_cli(
             "verify",
@@ -205,7 +205,7 @@ class UnifiedCliAndSkillTests(unittest.TestCase):
             "anti-slop mutate",
             "JS/TS",
             "anti-slop verify",
-            "--check-receipt",
+            "--check-checksum",
             "anti-slop learn library list",
             "anti-slop learn verify",
             "approve",

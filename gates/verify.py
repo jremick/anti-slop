@@ -9,9 +9,9 @@ without running the actual application, API server, or CLI:
     (`SIGTERM` -> 2s -> `SIGKILL`) inside `try/finally`.
   - One-shot ad-hoc CLI mode: `--cmd` and/or `--start` + `--http-get` with no
     recipe file required.
-  - Tamper-evident verification receipt (`.anti-slop/last-verify.json`) bound to
-    `git_head`, `working_tree_sha256`, and a `receipt_sha256` integrity digest,
-    verifiable via `--check-receipt`.
+  - An unkeyed checksum in `.anti-slop/last-verify.json` covers the recorded
+    results, Git HEAD and working-tree fingerprint. Check for accidental
+    drift with `--check-checksum`.
 
 Zero third-party dependencies (Python 3.11+ stdlib only; compatible with 3.9+).
 """
@@ -38,10 +38,10 @@ import urllib.parse
 import urllib.request
 
 
-RECEIPT_SCHEMA_VERSION = 1
+CHECKSUM_SCHEMA_VERSION = 2
 VERIFICATION_TIER = "tier1_live_e2e"
 DEFAULT_RECIPE_REL = ".anti-slop/verify.json"
-DEFAULT_RECEIPT_REL = ".anti-slop/last-verify.json"
+DEFAULT_CHECKSUM_REL = ".anti-slop/last-verify.json"
 TELEMETRY_REL = ".anti-slop/telemetry.jsonl"
 
 DEFAULT_SERVICE_READY_TIMEOUT_S = 20.0
@@ -1291,7 +1291,7 @@ def compute_repo_state(
     *,
     exclude_rel_paths: Sequence[str] = (),
 ) -> Dict[str, Any]:
-    """Compute git HEAD and tamper-sensitive working_tree_sha256 for repo_root."""
+    """Compute git HEAD and working_tree_sha256 for repo_root."""
     root = Path(repo_root).resolve()
     excluded = {_normalize_rel_posix(p) for p in exclude_rel_paths if p}
     excluded.add(TELEMETRY_REL)
@@ -1348,17 +1348,17 @@ def compute_repo_state(
     }
 
 
-def compute_receipt_digest(receipt: Dict[str, Any]) -> str:
-    """Compute canonical SHA-256 digest over a receipt dict excluding `receipt_sha256`."""
-    body = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
+def compute_checksum_digest(checksum: Dict[str, Any], *, field: str = "checksum_sha256") -> str:
+    """Hash the canonical JSON record with its digest field omitted."""
+    body = {k: v for k, v in checksum.items() if k != field}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _resolve_receipt_path(repo_root: Path, receipt_path: Optional[Path | str]) -> Path:
-    if receipt_path is None:
-        return repo_root / DEFAULT_RECEIPT_REL
-    p = Path(receipt_path)
+def _resolve_checksum_path(repo_root: Path, checksum_path: Optional[Path | str]) -> Path:
+    if checksum_path is None:
+        return repo_root / DEFAULT_CHECKSUM_REL
+    p = Path(checksum_path)
     return p if p.is_absolute() else (repo_root / p)
 
 
@@ -1416,12 +1416,12 @@ def run_verification(
     receipt_path: Optional[Path | str] = None,
     write_receipt: bool = True,
 ) -> Dict[str, Any]:
-    """Run services and E2E checks, tear down cleanly, and optionally write receipt."""
+    """Run services and E2E checks, tear down cleanly, and optionally write checksum."""
     normalized = validate_recipe(recipe)
     root = Path(repo_root).resolve()
-    target_receipt = _resolve_receipt_path(root, receipt_path)
-    receipt_rel = _relativize_if_inside(target_receipt, root)
-    exclude_paths = [receipt_rel] if receipt_rel is not None else [DEFAULT_RECEIPT_REL]
+    target_checksum = _resolve_checksum_path(root, receipt_path)
+    checksum_rel = _relativize_if_inside(target_checksum, root)
+    exclude_paths = [checksum_rel] if checksum_rel is not None else [DEFAULT_CHECKSUM_REL]
 
     run_start = time.monotonic()
     service_reports, check_results, startup_error = _execute_recipe_checks(normalized, root)
@@ -1433,8 +1433,8 @@ def run_verification(
     exit_code = 2 if startup_error is not None else (0 if all_ok else 1)
 
     repo_state = compute_repo_state(root, exclude_rel_paths=exclude_paths)
-    receipt_payload: Dict[str, Any] = {
-        "schema_version": RECEIPT_SCHEMA_VERSION,
+    checksum_payload: Dict[str, Any] = {
+        "schema_version": CHECKSUM_SCHEMA_VERSION,
         "tier": VERIFICATION_TIER,
         "timestamp_utc": _utc_now_iso(),
         "mode": mode,
@@ -1453,79 +1453,83 @@ def run_verification(
         "checks": check_results,
     }
     if startup_error is not None:
-        receipt_payload["error"] = _sanitize_text(startup_error, root)
+        checksum_payload["error"] = _sanitize_text(startup_error, root)
 
-    receipt_payload["receipt_sha256"] = compute_receipt_digest(receipt_payload)
+    checksum_payload["checksum_sha256"] = compute_checksum_digest(checksum_payload)
 
     written_label: Optional[str] = None
     if write_receipt:
-        target_receipt.parent.mkdir(parents=True, exist_ok=True)
-        target_receipt.write_text(json.dumps(receipt_payload, indent=2) + "\n", encoding="utf-8")
-        written_label = _relativize_path(target_receipt, root)
+        target_checksum.parent.mkdir(parents=True, exist_ok=True)
+        target_checksum.write_text(json.dumps(checksum_payload, indent=2) + "\n", encoding="utf-8")
+        written_label = _relativize_path(target_checksum, root)
 
-    report = dict(receipt_payload)
+    report = dict(checksum_payload)
     report["exit_code"] = exit_code
-    report["receipt_written"] = write_receipt
-    report["receipt_path"] = written_label
+    report["checksum_written"] = write_receipt
+    report["checksum_path"] = written_label
     return report
 
 
-def _load_verified_receipt_json(target: Path, label: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def _load_verified_checksum_json(target: Path, label: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     if not target.is_file():
-        return None, f"verification receipt not found: {label}"
+        return None, f"verification checksum not found: {label}"
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return None, f"verification receipt is unreadable or invalid JSON: {exc}"
+    except (OSError, ValueError) as exc:
+        return None, f"verification checksum is unreadable or invalid JSON: {exc}"
     if not isinstance(data, dict):
-        return None, "verification receipt root must be a JSON object"
-    if data.get("schema_version") != RECEIPT_SCHEMA_VERSION:
-        return None, f"unsupported receipt schema_version: {data.get('schema_version')!r}"
-    recorded = data.get("receipt_sha256")
-    if not isinstance(recorded, str) or len(recorded) != 64:
-        return None, "receipt integrity check failed: missing or malformed receipt_sha256"
-    if not hmac.compare_digest(recorded, compute_receipt_digest(data)):
-        return None, "receipt integrity check failed: receipt_sha256 mismatch (file may have been tampered with)"
+        return None, "verification checksum root must be a JSON object"
+    version = data.get("schema_version")
+    if type(version) is not int or version not in (1, CHECKSUM_SCHEMA_VERSION):
+        return None, f"unsupported checksum schema_version: {version!r}"
+    # Version 1 used a different field name for the same unkeyed algorithm.
+    field = "receipt_sha256" if version == 1 else "checksum_sha256"
+    recorded = data.get(field)
+    if not isinstance(recorded, str) or not re.fullmatch(r"[0-9a-f]{64}", recorded):
+        return None, f"missing or malformed {field}"
+    if not hmac.compare_digest(recorded, compute_checksum_digest(data, field=field)):
+        return None, f"checksum mismatch: {field} differs from the recomputed digest"
+    data["checksum_sha256"] = recorded
     return data, None
 
 
-def check_receipt(
+def check_checksum(
     *,
     repo_root: Path | str = ".",
-    receipt_path: Optional[Path | str] = None,
+    checksum_path: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
-    """Validate receipt existence, integrity hash, pass verdict, and current repo state."""
+    """Validate checksum existence, integrity hash, pass verdict, and current repo state."""
     root = Path(repo_root).resolve()
-    target = _resolve_receipt_path(root, receipt_path)
+    target = _resolve_checksum_path(root, checksum_path)
     label = _relativize_path(target, root)
-    receipt_rel = _relativize_if_inside(target, root)
-    exclude_paths = [receipt_rel] if receipt_rel is not None else [DEFAULT_RECEIPT_REL]
+    checksum_rel = _relativize_if_inside(target, root)
+    exclude_paths = [checksum_rel] if checksum_rel is not None else [DEFAULT_CHECKSUM_REL]
 
-    data, load_err = _load_verified_receipt_json(target, label)
+    data, load_err = _load_verified_checksum_json(target, label)
     if load_err is not None or data is None:
-        return {"ok": False, "exit_code": 1, "receipt_path": label, "reason": load_err}
+        return {"ok": False, "exit_code": 1, "checksum_path": label, "reason": load_err}
 
     if data.get("ok") is not True:
         return {
-            "ok": False, "exit_code": 1, "receipt_path": label,
+            "ok": False, "exit_code": 1, "checksum_path": label,
             "reason": "last verification did not pass (ok: false)",
             "timestamp_utc": data.get("timestamp_utc"),
-            "receipt_sha256": data.get("receipt_sha256"),
+            "checksum_sha256": data.get("checksum_sha256"),
         }
 
     current = compute_repo_state(root, exclude_rel_paths=exclude_paths)
     if data.get("git_head") != current["git_head"]:
         return {
-            "ok": False, "exit_code": 1, "receipt_path": label,
-            "reason": f"stale receipt: git HEAD changed since verification ({data.get('git_head')} -> {current['git_head']})",
+            "ok": False, "exit_code": 1, "checksum_path": label,
+            "reason": f"stale checksum: git HEAD changed since verification ({data.get('git_head')} -> {current['git_head']})",
             "recorded_git_head": data.get("git_head"),
             "current_git_head": current["git_head"],
         }
 
     if data.get("working_tree_sha256") != current["working_tree_sha256"]:
         return {
-            "ok": False, "exit_code": 1, "receipt_path": label,
-            "reason": "stale receipt: working tree changed since last verification (re-run anti-slop verify)",
+            "ok": False, "exit_code": 1, "checksum_path": label,
+            "reason": "stale checksum: working tree changed since last verification (re-run anti-slop verify)",
             "recorded_working_tree_sha256": data.get("working_tree_sha256"),
             "current_working_tree_sha256": current["working_tree_sha256"],
         }
@@ -1534,13 +1538,14 @@ def check_receipt(
     return {
         "ok": True,
         "exit_code": 0,
-        "receipt_path": label,
-        "reason": "receipt is valid, passing, and matches current repository state",
+        "checksum_path": label,
+        "reason": "unkeyed checksum matches the recorded pass and current repository fingerprint",
+        "mode": data.get("mode"),
         "tier": data.get("tier"),
         "timestamp_utc": data.get("timestamp_utc"),
         "git_head": current["git_head"],
         "working_tree_sha256": current["working_tree_sha256"],
-        "receipt_sha256": data["receipt_sha256"],
+        "checksum_sha256": data["checksum_sha256"],
         "checks_passed": summary.get("passed"),
         "checks_total": summary.get("total"),
     }
@@ -1591,8 +1596,8 @@ def _format_markdown_report(report: Dict[str, Any]) -> str:
     ]
     if report.get("git_head"):
         lines.append(f"- **Git HEAD:** `{report['git_head'][:12]}`")
-    if report.get("receipt_path"):
-        lines.append(f"- **Receipt:** `{report['receipt_path']}` (`sha256: {report['receipt_sha256'][:12]}`)")
+    if report.get("checksum_path"):
+        lines.append(f"- **Checksum:** `{report['checksum_path']}` (`sha256: {report['checksum_sha256'][:12]}`)")
     if report.get("error"):
         lines.extend(["", f"**Startup error:** {report['error']}"])
     lines.extend(_format_markdown_table(report["checks"]))
@@ -1641,8 +1646,8 @@ def _format_plain_report(report: Dict[str, Any]) -> str:
     svc_line = _format_plain_services(report["services"])
     if svc_line is not None:
         lines.append(svc_line)
-    if report.get("receipt_path"):
-        lines.append(f"Receipt: {report['receipt_path']} (sha256: {report['receipt_sha256'][:16]})")
+    if report.get("checksum_path"):
+        lines.append(f"Checksum: {report['checksum_path']} (sha256: {report['checksum_sha256'][:16]})")
     if report.get("error"):
         lines.extend(["", f"Startup error: {report['error']}"])
     lines.extend(_format_plain_checks(report["checks"]))
@@ -1654,29 +1659,29 @@ def format_report(report: Dict[str, Any], *, markdown: bool = False) -> str:
     return _format_markdown_report(report) if markdown else _format_plain_report(report)
 
 
-def format_receipt_check(result: Dict[str, Any], *, markdown: bool = False) -> str:
-    """Format `--check-receipt` result as plain English or Markdown."""
-    status = "VALID" if result["ok"] else "INVALID"
+def format_checksum_check(result: Dict[str, Any], *, markdown: bool = False) -> str:
+    """Format `--check-checksum` result as plain English or Markdown."""
+    status = "Checksum matches" if result["ok"] else "Checksum check failed"
     if markdown:
         lines = [
-            f"## Verification Receipt Check: {status}",
+            f"## {status}",
             "",
-            f"- **Receipt:** `{result['receipt_path']}`",
+            f"- **Checksum:** `{result['checksum_path']}`",
             f"- **Reason:** {result['reason']}",
         ]
         if result["ok"]:
             lines.extend([
-                f"- **Checks:** {result['checks_passed']}/{result['checks_total']} passed",
+                f"- **Recorded checks ({result['mode']}):** {result['checks_passed']}/{result['checks_total']} passed",
                 f"- **Timestamp:** `{result['timestamp_utc']}`",
-                f"- **Digest:** `{result['receipt_sha256'][:16]}`",
+                f"- **Digest:** `{result['checksum_sha256'][:16]}`",
             ])
         return "\n".join(lines)
 
-    lines = [f"Verification receipt: {status} ({result['receipt_path']})", f"Reason: {result['reason']}"]
+    lines = [f"{status} ({result['checksum_path']})", f"Reason: {result['reason']}"]
     if result["ok"]:
         lines.append(
-            f"Verified: {result['checks_passed']}/{result['checks_total']} checks passed at "
-            f"{result['timestamp_utc']} (sha256: {result['receipt_sha256'][:16]})"
+            f"Record ({result['mode']}): {result['checks_passed']}/{result['checks_total']} checks passed at "
+            f"{result['timestamp_utc']} (sha256: {result['checksum_sha256'][:16]})"
         )
     return "\n".join(lines)
 
@@ -1773,17 +1778,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Run live end-to-end and real-artifact verification checks (HTTP, CLI, files) "
-            "with guaranteed service process-group teardown and tamper-evident receipts."
+            "with service process-group teardown and an unkeyed SHA-256 checksum for drift detection."
         )
     )
     parser.add_argument("--repo-root", default=".", help="Repository root directory (default: '.').")
     parser.add_argument("--recipe", default=None, help=f"Path to verify JSON recipe (default: {DEFAULT_RECIPE_REL}).")
-    parser.add_argument("--receipt", default=None, help=f"Path to verification receipt (default: {DEFAULT_RECEIPT_REL}).")
-    parser.add_argument("--no-receipt", action="store_true", help="Skip writing the verification receipt file.")
+    parser.add_argument("--checksum", "--receipt", default=None, help=f"Path to verification checksum (default: {DEFAULT_CHECKSUM_REL}).")
+    parser.add_argument("--no-checksum", "--no-receipt", action="store_true", help="Skip writing the verification checksum file.")
     parser.add_argument(
-        "--check-receipt",
+        "--check-checksum", "--check-receipt",
         action="store_true",
-        help="Verify that the receipt exists, is untampered, passed, and matches current git/working-tree state.",
+        help="Check the saved digest, recorded pass and current repository fingerprint. Anyone can recompute this unkeyed checksum.",
     )
     parser.add_argument("--init-example", action="store_true", help="Print a starter .anti-slop/verify.json recipe and exit.")
 
@@ -1857,9 +1862,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     root = _resolve_repo_root(args.repo_root)
-    if args.check_receipt:
-        result = check_receipt(repo_root=root, receipt_path=args.receipt)
-        output = json.dumps(result, indent=2) if args.emit_json else format_receipt_check(result, markdown=args.markdown)
+    if args.check_checksum:
+        result = check_checksum(repo_root=root, checksum_path=args.checksum)
+        output = json.dumps(result, indent=2) if args.emit_json else format_checksum_check(result, markdown=args.markdown)
         print(output)
         return int(result["exit_code"])
 
@@ -1873,8 +1878,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         repo_root=root,
         mode=mode,
         recipe_rel_path=recipe_rel,
-        receipt_path=args.receipt,
-        write_receipt=not args.no_receipt,
+        receipt_path=args.checksum,
+        write_receipt=not args.no_checksum,
     )
     output = json.dumps(report, indent=2) if args.emit_json else format_report(report, markdown=args.markdown)
     print(output)

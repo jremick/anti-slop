@@ -13,9 +13,8 @@ Key guarantees:
       1) Must catch the captured bad example.
       2) Must NOT falsely flag the valid neighbouring case.
       3) Must pass an existing-repository false-positive scan.
-  - Explicit human approval gate bound by a SHA-256 content hash of the
-    verified proposal; unapproved or post-verification-tampered rules are never
-    enforced.
+  - Approval records identify a reviewer by supplied name and bind the verified
+    proposal to a SHA-256 checksum. Inconsistent approvals invalidate the store.
 
 Zero third-party dependencies (Python 3.11+ stdlib only).
 """
@@ -148,7 +147,7 @@ def load_store(store_path: Path | str) -> Dict[str, Any]:
         }
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise LearnError(f"Failed to read learned-rule store {path}: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         raise LearnError(f"Unsupported or corrupted learned-rule store schema in {path}.")
@@ -160,6 +159,18 @@ def load_store(store_path: Path | str) -> Dict[str, Any]:
         or next_id < 1
     ):
         raise LearnError(f"Corrupted learned-rule store fields in {path}.")
+    for index, entry in enumerate(data["rules"]):
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
+            raise LearnError(f"Invalid learned-rule entry at rules[{index}] in {path}.")
+        status = entry.get("status")
+        if status == "approved":
+            _validate_approved_entry(entry)
+        elif status == "retired":
+            retirement = entry.get("retirement")
+            if not isinstance(retirement, dict) or not retirement.get("reason"):
+                raise LearnError(f"Rule {entry['id']} is missing its retirement record.")
+        elif status not in ("captured", "proposed", "verification_failed", "verified") or entry.get("approval") is not None:
+            raise LearnError(f"Rule {entry['id']} has an inconsistent lifecycle state.")
     return data
 
 
@@ -901,25 +912,21 @@ def retire_rule(
     return entry
 
 
-def _is_valid_approved_entry(entry: Dict[str, Any]) -> bool:
-    """Fail-closed check: entry must be approved, human-signed, freshly verified, and hash-intact."""
-    if entry.get("status") != "approved":
-        return False
+def _validate_approved_entry(entry: Dict[str, Any]) -> None:
     proposal = entry.get("proposal")
     verification = entry.get("verification")
     approval = entry.get("approval")
-    if not isinstance(proposal, dict) or not isinstance(verification, dict) or not isinstance(approval, dict):
-        return False
-    if verification.get("passed") is not True:
-        return False
-    if not str(approval.get("approved_by") or "").strip():
-        return False
+    if not all(isinstance(part, dict) for part in (entry.get("captured"), proposal, verification, approval)):
+        raise LearnError(f"Approved rule {entry['id']} has incomplete verification or approval records.")
+    reviewer = approval.get("approved_by")
+    if not isinstance(reviewer, str) or not reviewer.strip() or verification.get("passed") is not True:
+        raise LearnError(f"Approved rule {entry['id']} requires a reviewer and passing verification.")
     expected_hash = compute_proposal_sha256(entry)
-    if verification.get("proposal_sha256") != expected_hash:
-        return False
-    if approval.get("approved_proposal_sha256") != expected_hash:
-        return False
-    return True
+    if (proposal.get("proposal_sha256") != expected_hash or verification.get("proposal_sha256") != expected_hash
+            or approval.get("approved_proposal_sha256") != expected_hash):
+        raise LearnError(f"Approved rule {entry['id']} has a proposal checksum mismatch.")
+    if proposal.get("layer") not in VALID_LAYERS:
+        raise LearnError(f"Approved rule {entry['id']} has an invalid proposal layer.")
 
 
 def load_active_deterministic_rules(
@@ -936,19 +943,13 @@ def load_active_deterministic_rules(
     data = load_store(path)
     active: List[Dict[str, Any]] = []
     for entry in data["rules"]:
-        if not _is_valid_approved_entry(entry):
+        if entry["status"] != "approved":
             continue
         proposal = entry["proposal"]
         if proposal.get("layer") != "deterministic_check":
             continue
         match_mode = str(proposal.get("match_mode") or "line")
-        try:
-            compiled = _validate_regex_pattern(
-                str(proposal.get("pattern") or ""),
-                match_mode,
-            )
-        except LearnError:
-            continue
+        compiled = _validate_regex_pattern(str(proposal.get("pattern") or ""), match_mode)
         captured = entry.get("captured") or {}
         ignore_comments = _should_ignore_code_comments(
             str(captured.get("bad_example") or ""),
@@ -1135,7 +1136,7 @@ def export_approved_prompt_rules(store_path: Path | str) -> str:
     data = load_store(store_path)
     lines: List[str] = []
     for entry in data["rules"]:
-        if not _is_valid_approved_entry(entry):
+        if entry["status"] != "approved":
             continue
         prop = entry["proposal"]
         layer = prop.get("layer")
@@ -1458,7 +1459,7 @@ def _active_library_rule_map(data: Dict[str, Any]) -> Dict[str, str]:
     """Map active approved library rule IDs (OPT-*) to their learned store ID (L-xxx)."""
     active: Dict[str, str] = {}
     for entry in data.get("rules") or []:
-        if not _is_valid_approved_entry(entry):
+        if entry["status"] != "approved":
             continue
         lib_id = entry.get("library_rule_id")
         if not lib_id:
@@ -2161,7 +2162,7 @@ def _find_retirement_candidates(
     candidates: List[Dict[str, Any]] = []
 
     for entry in store_data.get("rules") or []:
-        if not _is_valid_approved_entry(entry):
+        if entry["status"] != "approved":
             continue
         rule_id = str(entry["id"])
         learned_code = f"LEARNED-{rule_id}"

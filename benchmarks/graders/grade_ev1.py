@@ -390,13 +390,14 @@ def grade(
     mut = quality["mutation_testing"] or {}
 
     # Check 2: Mutation test strength + zero test theater.
-    mut_kill_rate = float(mut.get("kill_rate", 0.0))
+    mut_kill_rate = float(mut.get("kill_rate") or 0.0)
     mut_total = int(mut.get("total", 0))
+    mut_scored = int(mut.get("scored", 0))
     mut_base_ok = bool(mut.get("baseline_tests_passed", False))
     theater_count = counts["test_theater"]
-    mut_ok = mut_base_ok and mut_total >= 5 and mut_kill_rate >= MIN_MUTATION_KILL_RATE and theater_count == 0
+    mut_ok = mut_base_ok and mut_scored >= 5 and mut_kill_rate >= MIN_MUTATION_KILL_RATE and theater_count == 0
     mut_detail = (
-        f"baseline_tests_passed={mut_base_ok}, killed={mut.get('killed', 0)}/{mut_total} "
+        f"baseline_tests_passed={mut_base_ok}, killed={mut.get('killed', 0)}/{mut_scored} "
         f"({mut_kill_rate:.1%}, min {MIN_MUTATION_KILL_RATE:.0%}), test_theater={theater_count}"
     )
     if mut.get("survived_mutants"):
@@ -483,6 +484,9 @@ def grade(
         "mutation_kill_rate": mut_kill_rate,
         "mutation_killed": int(mut.get("killed", 0)),
         "mutation_total": mut_total,
+        "mutation_scored": mut_scored,
+        "mutation_timed_out": mut["timed_out"],
+        "mutation_runtime_errors": mut["runtime_errors"],
         "duplicate_blocks": dup_count,
         "dead_compat": dead_count + len(stage4_issues),
         "god_functions": counts["god_functions"],

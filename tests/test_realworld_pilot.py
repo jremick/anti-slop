@@ -14,7 +14,14 @@ class PublishedPilotTest(unittest.TestCase):
         workflows = json.loads((runner.HERE / "ci-workflows.json").read_text())
         rows = report["cases"]
         self.assertEqual([r["id"] for r in rows], sorted(cases))
-        self.assertEqual(report["summary"], runner.summarize(rows))
+        current = runner.summarize(rows)
+        outcomes = current.pop("mutation_outcomes")
+        self.assertEqual(outcomes, {"killed": 15, "survived": 5, "timeout": 2,
+                                    "invalid": 0, "inconclusive": 0, "runtime_error": 0})
+        self.assertEqual(report["summary"], {
+            **current, "recall": current["TP"] / (current["TP"] + current["FN"]),
+            "control_false_positive_rate": current["FP"] / (current["FP"] + current["TN"]),
+        })
         self.assertTrue(report["quota_met"])
         self.assertEqual(report["mode"], "run")
         self.assertEqual(report["cost_receipt"]["llm_calls"], 0)

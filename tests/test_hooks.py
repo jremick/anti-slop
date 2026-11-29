@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,7 @@ class RunDiffGateHookTests(unittest.TestCase):
             encoding="utf-8",
         )
         _git(self.repo, "init", "-q")
+        (self.repo / ".git/info/exclude").write_text("/.anti-slop/telemetry.jsonl\n")
         _git(self.repo, "config", "user.email", "test@example.com")
         _git(self.repo, "config", "user.name", "Test User")
         _git(self.repo, "add", ".")
@@ -143,6 +145,26 @@ class RunDiffGateHookTests(unittest.TestCase):
         )
         self.assertEqual(proc_env.returncode, 0, msg=proc_env.stderr)
 
+    def test_pretooluse_locks_requested_and_resolved_targets(self) -> None:
+        locked = self.repo / ".anti-slop"
+        locked.mkdir()
+        (self.repo / "alias").symlink_to(locked, target_is_directory=True)
+        (locked / "outgoing").symlink_to(self.repo / "src/app.py")
+        for cwd, target in (
+            (self.repo, "src/../.anti-slop/new.json"),
+            (self.repo / "src", "../.anti-slop/new.json"),
+            (self.repo, "alias/new.json"),
+            (self.repo, str(locked / "outgoing")),
+        ):
+            with self.subTest(cwd=cwd, target=target):
+                payload = json.dumps({"cwd": str(cwd), "tool_name": "Edit", "tool_input": {"file_path": target}})
+                proc = self._run_hook("--stdin-tool-json", stdin_text=payload)
+                self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+                self.assertIn("DIFF-PROTECTED-PATH", proc.stderr)
+        allowed = json.dumps({"cwd": str(self.repo / "src"), "tool_name": "Edit",
+                              "tool_input": {"file_path": "../src/app.py"}})
+        self.assertEqual(self._run_hook("--stdin-tool-json", stdin_text=allowed).returncode, 0)
+
     def test_pretooluse_blocks_codex_apply_patch_raw_string_payload(self) -> None:
         # Codex apply_patch sending raw patch text as plain string under input / tool_input -> exit 2
         for key in ("input", "tool_input"):
@@ -217,6 +239,92 @@ class RunDiffGateHookTests(unittest.TestCase):
         # Same staged test edit passes when --allow-test-edit is set -> exit 0
         proc_test_ok = self._run_hook("--allow-test-edit")
         self.assertEqual(proc_test_ok.returncode, 0, msg=proc_test_ok.stderr)
+
+    def test_installed_session_hooks_cover_commits_and_new_files(self) -> None:
+        hook = _load_module("session_hook_tests", "gates/hooks/run_diff_gate_hook.py")
+        for harness in ("claude", "codex", "antigravity"):
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                _git(root, "clone", "-q", str(self.repo), ".")
+                _git(root, "config", "user.name", "Test")
+                _git(root, "config", "user.email", "test@example.com")
+                config, _ = hook._merge_install_config(
+                    harness, {}, base_cmd=shlex.join([sys.executable, "-B", str(HOOK_SCRIPT)])
+                )
+                events = config["anti-slop-diff-gate" if harness == "antigravity" else "hooks"]
+                def invoke(event, session="first"):
+                    item = events[event][0]
+                    handler = item.get("hooks", [item])[0]
+                    payload = ({"conversationId": session, "workspacePaths": [temp]}
+                               if harness == "antigravity" else {"session_id": session, "cwd": temp, "hook_event_name": event})
+                    return subprocess.run(shlex.split(handler["command"]), input=json.dumps(payload),
+                                          capture_output=True, text=True, cwd=root)
+                stop = "Stop"
+                self.assertEqual(invoke("SessionStart").returncode, 0)
+                (root / "src/app.py").write_text("breakpoint()\n")
+                _git(root, "commit", "-qam", "session change")
+                self.assertEqual(invoke("SessionStart", session="second").returncode, 0)
+                self.assertEqual(invoke("SessionStart").returncode, 0)  # resumed session
+                first = invoke(stop)
+                self.assertIn("DIFF-DEBUG-LEFTOVER", first.stdout + first.stderr)
+                second = invoke(stop, session="second")
+                self.assertEqual(second.returncode, 0, msg=second.stderr)
+                self.assertNotIn("DIFF-DEBUG-LEFTOVER", second.stdout + second.stderr)
+                if harness == "codex":
+                    self.assertEqual(json.loads(second.stdout), {})
+                (root / "tests/new.py").write_text("def test_new(): pass\n")
+                partial = invoke(stop)
+                self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", partial.stdout + partial.stderr)
+                self.assertIn("DIFF-DEBUG-LEFTOVER", partial.stdout + partial.stderr)
+                missing = invoke(stop, session="no-start")
+                self.assertIn("baseline", (missing.stdout + missing.stderr).lower())
+                if harness == "antigravity":
+                    self.assertEqual(json.loads(missing.stdout)["decision"], "continue")
+                else:
+                    self.assertEqual(missing.returncode, 2)
+
+    def test_stop_includes_untracked_protected_non_code_and_respects_gitignore(self) -> None:
+        protected = self.repo / ".anti-slop" / "nested" / "private.bin"
+        protected.parent.mkdir(parents=True)
+        protected.write_bytes(b"\x00data")
+        (self.repo / ".git/info/exclude").write_text("/ignored.py\n")
+        (self.repo / "ignored.py").write_text("breakpoint()\n")
+        proc = self._run_hook()
+        self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+        self.assertIn("DIFF-PROTECTED-PATH", proc.stderr)
+        self.assertNotIn("DIFF-DEBUG-LEFTOVER", proc.stderr)
+
+    def test_session_remembers_untracked_policy_present_at_start(self) -> None:
+        cfg = self.repo / ".anti-slop/protected-paths.json"
+        cfg.parent.mkdir()
+        cfg.write_text('{"protected_paths":["docs/SPEC.md"]}')
+        payload = json.dumps({"session_id": "policy-at-start", "cwd": str(self.repo)})
+        started = self._run_hook("--session-start", stdin_text=payload)
+        self.assertEqual(started.returncode, 0, msg=started.stderr)
+        cfg.unlink()
+        for args in ((), ("--stdin-tool-json",)):
+            proc = self._run_hook(*args, stdin_text=payload)
+            self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+            self.assertIn("protected-paths.json", proc.stderr)
+
+    def test_repeat_stop_still_blocks_invalid_policy(self) -> None:
+        cfg = self.repo / ".anti-slop/protected-paths.json"
+        cfg.parent.mkdir()
+        cfg.write_text('{"protected_paths":["docs/SPEC.md"]}')
+        _git(self.repo, "add", ".anti-slop")
+        _git(self.repo, "commit", "-qm", "owner policy")
+        cfg.unlink()
+        repeat = json.dumps({"hook_event_name": "Stop", "stop_hook_active": True})
+        proc = self._run_hook(stdin_text=repeat)
+        self.assertEqual(proc.returncode, 2, msg=proc.stderr)
+        self.assertIn("protected-paths.json", proc.stderr)
+
+    def test_telemetry_writes_only_to_an_ignored_untracked_file(self) -> None:
+        (self.repo / ".anti-slop").mkdir()
+        (self.repo / ".git/info/exclude").write_text("")
+        (self.repo / "src/app.py").write_text("X = 2\n")
+        self.assertEqual(self._run_hook().returncode, 0)
+        self.assertFalse((self.repo / ".anti-slop/telemetry.jsonl").exists())
 
     def test_stop_diff_mode_works_on_unborn_repo_without_head(self) -> None:
         with tempfile.TemporaryDirectory() as unborn_tmp:
@@ -436,7 +544,7 @@ class RunDiffGateHookTests(unittest.TestCase):
         self.assertEqual(proc_env_agy.returncode, 0, msg=proc_env_agy.stderr)
         self.assertEqual(json.loads(proc_env_agy.stdout), {"decision": "allow"})
 
-        # Directory-prefix bypass: antislop_* temp workspace no-ops cleanly even when dirty
+        # A workspace name alone never exempts it from the hooks.
         with tempfile.TemporaryDirectory(prefix="antislop_subject_") as bench_tmp:
             bench_dir = Path(bench_tmp)
             _git(bench_dir, "init", "-q")
@@ -453,8 +561,8 @@ class RunDiffGateHookTests(unittest.TestCase):
                 stdin_text=json.dumps({"cwd": str(bench_dir)}),
                 include_repo_root=False,
             )
-            self.assertEqual(proc_dir.returncode, 0, msg=proc_dir.stderr)
-            self.assertEqual(proc_dir.stderr, "")
+            self.assertEqual(proc_dir.returncode, 2, msg=proc_dir.stderr)
+            self.assertIn("DIFF-DEBUG-LEFTOVER", proc_dir.stderr)
 
             proc_dir_agy = self._run_hook(
                 "--harness",
@@ -467,7 +575,7 @@ class RunDiffGateHookTests(unittest.TestCase):
                 include_repo_root=False,
             )
             self.assertEqual(proc_dir_agy.returncode, 0, msg=proc_dir_agy.stderr)
-            self.assertEqual(json.loads(proc_dir_agy.stdout), {"decision": "allow"})
+            self.assertEqual(json.loads(proc_dir_agy.stdout)["decision"], "continue")
 
         # --no-budget + --allow-test-edit still blocks objective defects (DIFF-DEBUG-LEFTOVER & DIFF-TEST-SKIP)
         proc_obj = self._run_hook("--harness", "codex", "--allow-test-edit", "--no-budget")
@@ -521,6 +629,8 @@ class RunDiffGateHookTests(unittest.TestCase):
         )
         verified = learn.verify_rule(store_path, entry["id"], repo_root=self.repo)
         self.assertEqual(verified["status"], "verified")
+        _git(self.repo, "add", str(store_path))
+        _git(self.repo, "commit", "-qm", "owner rule update")
 
         (self.repo / "src" / "app.py").write_text(
             "def add(a: int, b: int) -> int:\n"
@@ -533,6 +643,8 @@ class RunDiffGateHookTests(unittest.TestCase):
 
         # 3. Approve as a human -> live Stop hook automatically blocks both Claude (exit 2) and Antigravity (continue).
         learn.approve_rule(store_path, entry["id"], approved_by="maintainer")
+        _git(self.repo, "add", str(store_path))
+        _git(self.repo, "commit", "-qm", "owner rule update")
 
         proc_claude_block = self._run_hook("--harness", "claude", "--no-budget")
         self.assertEqual(proc_claude_block.returncode, 2)
@@ -567,6 +679,8 @@ class RunDiffGateHookTests(unittest.TestCase):
 
         # 5. Retiring the rule stops enforcement cleanly.
         learn.retire_rule(store_path, entry["id"], reason="Superseded by static Cents typing.")
+        _git(self.repo, "add", str(store_path))
+        _git(self.repo, "commit", "-qm", "owner rule update")
         (self.repo / "src" / "app.py").write_text(
             "def add(a: int, b: int) -> int:\n"
             "    total = float(cents) / 100.0\n"
@@ -613,11 +727,11 @@ class RunDiffGateHookTests(unittest.TestCase):
         self.assertEqual(proc_subdir_diff.returncode, 2, msg=proc_subdir_diff.stderr)
         self.assertIn("LEARNED-L-002", proc_subdir_diff.stderr)
 
-        # 7. Malformed .anti-slop/learned/rules.json returns non-blocking exit 1 (never exit 2 or Antigravity continue).
+        # 7. A malformed learned-rule store blocks the Stop gate.
         store_path.write_text("{ malformed json", encoding="utf-8")
         proc_corrupt_claude = self._run_hook("--harness", "claude", "--no-budget")
-        self.assertEqual(proc_corrupt_claude.returncode, 1, msg=proc_corrupt_claude.stderr)
-        self.assertIn("non-blocking", proc_corrupt_claude.stderr)
+        self.assertEqual(proc_corrupt_claude.returncode, 2, msg=proc_corrupt_claude.stderr)
+        self.assertIn("rules.json", proc_corrupt_claude.stderr)
 
         proc_corrupt_agy = self._run_hook(
             "--harness",
@@ -631,9 +745,8 @@ class RunDiffGateHookTests(unittest.TestCase):
             }),
             include_repo_root=False,
         )
-        self.assertEqual(proc_corrupt_agy.returncode, 1, msg=proc_corrupt_agy.stdout + proc_corrupt_agy.stderr)
-        self.assertEqual(proc_corrupt_agy.stdout, "")
-        self.assertIn("non-blocking", proc_corrupt_agy.stderr)
+        self.assertEqual(proc_corrupt_agy.returncode, 0, msg=proc_corrupt_agy.stdout + proc_corrupt_agy.stderr)
+        self.assertEqual(json.loads(proc_corrupt_agy.stdout)["decision"], "continue")
 
     def test_telemetry_opt_in_only_and_never_creates_dir_unasked(self) -> None:
         antislop_dir = self.repo / ".anti-slop"
@@ -754,6 +867,7 @@ class RunDiffGateHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as fresh_tmp:
             fresh = Path(fresh_tmp)
             _git(fresh, "init", "-q")
+            (fresh / ".git/info/exclude").write_text("/.anti-slop/telemetry.jsonl\n")
             _git(fresh, "config", "user.email", "test@example.com")
             _git(fresh, "config", "user.name", "Test User")
             (fresh / "mod.py").write_text("X = 1\n", encoding="utf-8")

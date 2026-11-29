@@ -13,7 +13,7 @@ Trigger: Before declaring work ready, or when asked to review changes for AI slo
 
 1. Run `anti-slop review --json` against the current git diff (or pass `--base origin/main` for a branch review). It checks surface shortcuts (`DIFF-*`, including `DIFF-PROTECTED-PATH`), structural risks (`STRUCT-*`), architectural compounding slop (`ARCH-*`: circular imports, single-implementation wrappers, env-var boundary scatter), and approved learned rules (`LEARNED-*`).
 2. For Python or JS/TS logic changes, also run `anti-slop mutate --test-cmd "<repo test command>" --json` to check whether tests catch real bugs injected on your changed lines.
-3. For Tier 2-3 features, sensitive-attribute business logic, or ML/local-inference work, run a clean-room cross-family spec-fidelity audit (`anti-slop audit --spec-file <spec> --summary-file <pr-summary> --json`, using `--print-prompt` + `--from-response` if no second provider CLI is installed) to catch dropped requirements, unrequested caps/filters, invented policies, or summary-vs-diff mismatches.
+3. For Tier 2-3 features, sensitive-attribute business logic, or ML/local-inference work, run a clean-room cross-family spec-fidelity audit (`anti-slop audit --spec-file <spec> --summary-file <pr-summary> --json`) to catch dropped requirements, unrequested caps/filters, invented policies, or summary-vs-diff mismatches. Check the report’s `enforcement` field. With a manual auditor, `--print-prompt` and `--from-response` support a handoff and record `not_enforced`; establish the reviewer’s identity separately.
 4. Fix blocking errors automatically (`DIFF-*` shortcuts or approved `LEARNED-*` errors; never bypass `DIFF-PROTECTED-PATH` without explicit human authorization), then re-run `anti-slop review --json` to confirm `ok: true`.
 5. Summarize non-blocking structural/architectural risks (`STRUCT-*`, `ARCH-*`), survived mutants, and any cross-family `SPEC-*` findings in plain English with concrete fix options and tradeoffs. Never dump raw JSON or unexplained error codes.
 
@@ -59,7 +59,7 @@ Trigger: Periodic maintenance, end-of-sprint hygiene, or when asked to audit rec
 
 Before reporting a bug fix or feature complete, verify behavior at the highest feasible tier:
 
-1. **Tier 1 (Preferred): Live end-to-end or real-artifact proof.** Run `anti-slop verify` (using a project verify recipe from `anti-slop verify --init-example` with optional `expect_json_rules` metric/contract bounds and `max_elapsed_s`, or ad-hoc `--cmd` / `--start` + `--http-get` flags) to execute the real CLI, server, API endpoint, or artifact flow and record a tamper-evident receipt. Protect `<repo>/.anti-slop/verify.json`, specs, and invariant tests via `<repo>/.anti-slop/protected-paths.json`, and confirm receipt freshness before sign-off with `anti-slop verify --check-receipt`.
+1. **Tier 1 (Preferred): Live end-to-end or real-artifact proof.** Run `anti-slop verify` (using a project verify recipe from `anti-slop verify --init-example` with optional `expect_json_rules` metric/contract bounds and `max_elapsed_s`, or ad-hoc `--cmd` / `--start` + `--http-get` flags) to execute the real CLI, server, API endpoint, or artifact flow and record an unkeyed SHA-256 checksum. Protect `<repo>/.anti-slop/verify.json`, specs, and invariant tests via `<repo>/.anti-slop/protected-paths.json`, and check the repository fingerprint before sign-off with `anti-slop verify --check-checksum`.
 2. **Tier 2: Behavioral and mutation-checked tests.** Run tests against real inputs and outputs, and confirm diff-scoped bug detection across Python or JS/TS changes with `anti-slop mutate --test-cmd "<test cmd>"`.
 3. **Tier 3 (Weakest): Isolated mocked unit tests.** Restrict mocks to external network or clock boundaries; never rely on mock-only assertions as sole proof that an application works.
 
@@ -67,7 +67,7 @@ Before reporting a bug fix or feature complete, verify behavior at the highest f
 
 - `anti-slop review --json` (or `--base origin/main`, `--markdown`, `--protect-path <glob>`)
 - `anti-slop audit --spec-file <spec> --json` (or `--print-prompt`, `--from-response <file>`, `--auditor-cmd`)
-- `anti-slop verify --json` (or `--cmd "..."`, `--start "..." --http-get ...`, `--check-receipt`, `--markdown`)
+- `anti-slop verify --json` (or `--cmd "..."`, `--start "..." --http-get ...`, `--check-checksum`, `--markdown`)
 - `anti-slop diff --diff - --no-budget` (supports `--protect-path <glob>` and `<repo>/.anti-slop/protected-paths.json`)
 - `anti-slop mutate --test-cmd "pytest -q" --json` (supports Python and JS/TS, e.g. `node --test`)
 - `anti-slop learn library list` / `show <id>` / `enable <id> --by <human> --dry-run`

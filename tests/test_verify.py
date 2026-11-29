@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -223,7 +224,7 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertTrue(report["ok"])
         self.assertEqual(report["exit_code"], 0)
-        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["schema_version"], 2)
         self.assertEqual(report["tier"], "tier1_live_e2e")
         self.assertEqual(report["summary"]["total"], 4)
         self.assertEqual(report["summary"]["passed"], 4)
@@ -389,6 +390,34 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
         self.assertFalse(by_id["missing-fail"]["ok"])
         self.assertFalse(by_id["substr-fail"]["ok"])
 
+    def test_checksum_cli_and_v1_compatibility(self) -> None:
+        command = f"{sys.executable} -B app.py"
+        proc = self._run_verify("--cmd", command, "--checksum", "checks.json", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["checksum_path"], "checks.json")
+        self.assertTrue(report["checksum_written"])
+        path = self.root / "checks.json"
+        stored = json.loads(path.read_text())
+        self.assertEqual(stored.pop("checksum_sha256"), report["checksum_sha256"])
+        self.assertEqual(stored["schema_version"], 2)
+
+        # Read a record encoded with the v1 schema through the new CLI.
+        stored["schema_version"] = 1
+        canonical = json.dumps(stored, sort_keys=True, separators=(",", ":")).encode()
+        stored["receipt_sha256"] = hashlib.sha256(canonical).hexdigest()
+        path.write_text(json.dumps(stored))
+        check = self._run_verify("--checksum", "checks.json", "--check-checksum", "--json")
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        result = json.loads(check.stdout)
+        self.assertEqual(result["checks_passed"], 1)
+        self.assertEqual(result["mode"], "adhoc")
+        self.assertIn("unkeyed", result["reason"])
+        path.unlink()
+        self.assertEqual(self._run_verify("--cmd", command, "--checksum", "checks.json",
+                                         "--no-checksum").returncode, 0)
+        self.assertFalse(path.exists())
+
     def test_receipt_invalidation_on_edit_commit_tamper_and_failed_run(self) -> None:
         # Missing receipt fails cleanly.
         chk_missing = self._run_verify("--check-receipt", "--json")
@@ -404,7 +433,7 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
 
         chk_fresh = self._run_verify("--check-receipt")
         self.assertEqual(chk_fresh.returncode, 0, msg=chk_fresh.stdout + chk_fresh.stderr)
-        self.assertIn("VALID", chk_fresh.stdout)
+        self.assertIn("Checksum matches", chk_fresh.stdout)
 
         # 1. Modifying a tracked file invalidates --check-receipt!
         (self.root / "app.py").write_text("print('app-v2-unverified')\n", encoding="utf-8")
@@ -443,7 +472,7 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
         receipt_file.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
         chk_tamper = self._run_verify("--check-receipt", "--json")
         self.assertEqual(chk_tamper.returncode, 1)
-        self.assertIn("integrity", json.loads(chk_tamper.stdout)["reason"])
+        self.assertIn("checksum mismatch", json.loads(chk_tamper.stdout)["reason"])
 
         # Restore receipt, then advance git HEAD -> stale receipt!
         receipt_file.write_text(saved_receipt, encoding="utf-8")

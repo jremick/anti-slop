@@ -28,8 +28,10 @@ Zero third-party dependencies (Python 3.11+ stdlib only).
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import hashlib
 import io
+from itertools import groupby
 from pathlib import Path
 import re
 import sys
@@ -159,7 +161,9 @@ PYTEST_ASSERT_CALLS = frozenset({
 
 JS_TEST_START_RE = re.compile(r"\b(?:it|test)\s*\([^,]+,\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{|\b(?:it|test)\s*\([^,]+,\s*(?:async\s*)?function\b[^{]*\{")
 JS_ASSERT_RE = re.compile(
-    r"\b(?:expect(?:\.\w+)?\s*\(|expectTypeOf\s*(?:<|\()|assertType\s*(?:<|\()|assert(?:[A-Z]\w*|_\w+|\.\w+)?\s*(?:<|\())"
+    r"\b(?:expect(?:\.\w+)?\s*\(|expectTypeOf\s*(?:<|\()|assertType\s*(?:<|\()"
+    r"|assert(?:[A-Z]\w*|_\w+|(?:\s*\.\s*\w+)+)?\s*(?:<|\()"
+    r"|t\s*\.\s*(?:strictEqual|equal|deepEqual|ok|rejects|throws)\s*\()"
 )
 JS_TAUTOLOGY_RE = re.compile(
     r"\bexpect\s*\(\s*(true|false|\d+|'[^']*'|\"[^\"]*\"|[A-Za-z_$][\w$]*)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)"
@@ -1297,56 +1301,57 @@ def _extract_c_like_blocks(
     return blocks
 
 
+def _blocks_for_path(path: str, source: str, min_stmts: int) -> List[Dict[str, Any]]:
+    if Path(path).suffix.lower() == ".py":
+        return _extract_py_blocks(path, source, min_stmts=min_stmts)
+    if _dc._is_js_ts_path(path) or _dc._is_go_path(path):
+        return _extract_c_like_blocks(path, source, min_lines=min_stmts)
+    return []
+
+
+def _distinct_sites(left: dict, right: dict, min_stmts: int) -> bool:
+    if left["file"] != right["file"]:
+        return True
+    if left["function"] != "<block>" and left["function"] == right["function"]:
+        return False
+    return (abs(left["start_line"] - right["start_line"]) >= min_stmts
+            and (left["end_line"] < right["start_line"] or right["end_line"] < left["start_line"]))
+
+
 def check_duplicate_blocks(
     target_sources: Dict[str, Tuple[str, Optional[Set[int]]]],
     *,
     repo_root: Optional[Path] = None,
     severity: str = "warning",
     min_stmts: int = DEFAULT_DUPLICATE_MIN_STMTS,
+    preimages: Optional[Dict[str, Tuple[str, Dict[int, int]]]] = None,
 ) -> List[Dict[str, Any]]:
     """Detect duplicated code blocks across target files and existing repo files."""
     target_blocks: List[Dict[str, Any]] = []
     target_paths: Set[str] = set()
+    index: Dict[str, List[Dict[str, Any]]] = {}
 
     for rel_path, (source, added_lines) in sorted(target_sources.items()):
         if not _dc._is_code_path(rel_path) or _dc._is_test_file(rel_path):
             continue
         target_paths.add(rel_path)
-        suffix = Path(rel_path).suffix.lower()
-        if suffix == ".py":
-            extracted = _extract_py_blocks(rel_path, source, min_stmts=min_stmts)
-        elif _dc._is_js_ts_path(rel_path) or _dc._is_go_path(rel_path):
-            extracted = _extract_c_like_blocks(rel_path, source, min_lines=min_stmts)
-        else:
-            extracted = []
-
-        for blk in extracted:
-            if added_lines is not None and not any(
-                blk["start_line"] <= ln <= blk["end_line"] for ln in added_lines
-            ):
-                continue
+        for blk in _blocks_for_path(rel_path, source, min_stmts):
+            index.setdefault(blk["hash"], []).append(blk)
+            if added_lines is not None:
+                changed = [ln for ln in added_lines if blk["start_line"] <= ln <= blk["end_line"]]
+                if not changed:
+                    continue
+                blk["changed_line"] = min(changed)
             target_blocks.append(blk)
 
     if not target_blocks:
         return []
 
-    # Index existing repo code blocks (excluding target files themselves) + all blocks in target files.
-    index: Dict[str, List[Dict[str, Any]]] = {}
-    for rel_path, (source, _) in sorted(target_sources.items()):
-        if not _dc._is_code_path(rel_path) or _dc._is_test_file(rel_path):
-            continue
-        suffix = Path(rel_path).suffix.lower()
-        blocks = (
-            _extract_py_blocks(rel_path, source, min_stmts=min_stmts)
-            if suffix == ".py"
-            else (
-                _extract_c_like_blocks(rel_path, source, min_lines=min_stmts)
-                if (_dc._is_js_ts_path(rel_path) or _dc._is_go_path(rel_path))
-                else []
-            )
-        )
-        for blk in blocks:
-            index.setdefault(blk["hash"], []).append(blk)
+    # Historical windows are used only to distinguish a new copy from a local
+    # edit to a pair of blocks that already matched in the preimage.
+    prior_blocks = {}
+    for path, (before, _) in (preimages or {}).items():
+        prior_blocks[path] = _blocks_for_path(path, before, min_stmts)
 
     if repo_root is not None:
         root = repo_root.resolve()
@@ -1361,18 +1366,22 @@ def check_duplicate_blocks(
                 text = disk_path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            suffix = disk_path.suffix.lower()
-            blocks = (
-                _extract_py_blocks(rel, text, min_stmts=min_stmts)
-                if suffix == ".py"
-                else (
-                    _extract_c_like_blocks(rel, text, min_lines=min_stmts)
-                    if (_dc._is_js_ts_path(rel) or _dc._is_go_path(rel))
-                    else []
-                )
-            )
+            blocks = _blocks_for_path(rel, text, min_stmts)
             for blk in blocks:
                 index.setdefault(blk["hash"], []).append(blk)
+            if preimages:
+                prior_blocks[rel] = blocks
+
+    @lru_cache(maxsize=256)
+    def historical_windows(path, first, last):
+        if preimages and path in preimages:
+            mapping = preimages[path][1]
+            old = [mapping[ln] for ln in range(first, last + 1) if ln in mapping]
+            if not old:
+                return []
+            first, last = min(old), max(old)
+        return [b for b in prior_blocks.get(path, ())
+                if b["start_line"] <= last and b["end_line"] >= first]
 
     findings: List[Dict[str, Any]] = []
     reported_pairs: Set[Tuple[str, str, str, str]] = set()
@@ -1386,17 +1395,8 @@ def check_duplicate_blocks(
     for blk in ordered_targets:
         matches = index.get(blk["hash"], [])
         for other in matches:
-            if other["file"] == blk["file"]:
-                if blk["function"] != "<block>" and other["function"] == blk["function"]:
-                    continue
-                if (
-                    abs(other["start_line"] - blk["start_line"]) < min_stmts
-                    or (
-                        blk["start_line"] <= other["end_line"]
-                        and other["start_line"] <= blk["end_line"]
-                    )
-                ):
-                    continue
+            if not _distinct_sites(blk, other, min_stmts):
+                continue
             site_key = (blk["file"], blk["function"])
             if blk["function"] != "<block>" and site_key in reported_fn_sites:
                 continue
@@ -1412,6 +1412,12 @@ def check_duplicate_blocks(
             )
             if flat_key in reported_pairs:
                 continue
+            if preimages:
+                left = historical_windows(blk["file"], blk["start_line"], blk["end_line"])
+                right = historical_windows(other["file"], other["start_line"], other["end_line"])
+                if any(a["hash"] == b["hash"] and _distinct_sites(a, b, min_stmts)
+                       for a in left for b in right):
+                    continue
             reported_pairs.add(flat_key)
             if blk["function"] != "<block>":
                 reported_fn_sites.add(site_key)
@@ -1426,7 +1432,7 @@ def check_duplicate_blocks(
                     code="STRUCT-DUPLICATE-BLOCK",
                     severity=severity,
                     file=blk["file"],
-                    line=blk["start_line"],
+                    line=blk.get("changed_line", blk["start_line"]),
                     message=(
                         f"{blk['file']}:{blk['start_line']}{fn_label} duplicates a {blk['stmts']}-statement "
                         f"logic block already present at {loc_other}."
@@ -2476,6 +2482,65 @@ def check_commented_code_in_source(
     return findings
 
 
+def _preimage(source: str, entry: Dict[str, Any]) -> Optional[Tuple[str, Dict[int, int]]]:
+    """Reverse matching hunks and retain line correspondence. A stale checkout has no preimage."""
+    lines = [(text, i) for i, text in enumerate(source.splitlines(), start=1)]
+    for hunk in reversed(entry["hunks"]):
+        rows = hunk["lines"]
+        post = [(text, ln) for kind, ln, text in rows if kind != "-"]
+        # A zero-length unified range names the line *before* the insertion.
+        start = hunk["new_start"] - 1 if post else hunk["new_start"]
+        if lines[start:start + len(post)] != post:
+            return None
+        old = []
+        for context, items in groupby(rows, key=lambda row: row[0] == " "):
+            group = list(items)
+            if context:
+                old.extend((text, ln) for _, ln, text in group)
+            else:
+                # Pair replacement lines by offset so a changed or renamed
+                # declaration can still be compared at its previous location.
+                added = iter(ln for kind, ln, _ in group if kind == "+")
+                old.extend((text, next(added, None)) for kind, _, text in group if kind == "-")
+        lines[start:start + len(post)] = old
+    mapping = {new: old for old, (_, new) in enumerate(lines, start=1) if new is not None}
+    return "\n".join(text for text, _ in lines), mapping
+
+
+def _size_findings_for_diff(
+    path: str, source: str, preimage: Tuple[str, Dict[int, int]], added: Set[int], *,
+    max_func_lines: int, max_func_branches: int, max_file_lines: int, severity: str,
+) -> List[Dict[str, Any]]:
+    limits = dict(max_func_lines=max_func_lines, max_func_branches=max_func_branches,
+                  max_file_lines=max_file_lines, severity=severity)
+    current = check_god_growth_in_source(path, source, added_lines=added, **limits)
+    if not current:
+        return []
+    previous: Dict[tuple, dict] = {}
+    old_source, old_lines = preimage
+    if old_source:
+        # Only inspect old function definitions paired with current candidates.
+        headers = {old_lines[f["line"]] for f in current if f["line"] in old_lines}
+        for hit in check_god_growth_in_source(path, old_source, added_lines=headers, **limits):
+            key = (hit["code"], hit["line"])
+            previous[key] = hit["meta"]
+
+    introduced = []
+    for hit in current:
+        file_size = hit["code"] == "STRUCT-GOD-FILE"
+        header = hit["line"]
+        old_header = 1 if file_size else old_lines.get(header)
+        meta = hit["meta"]
+        before = previous.get((hit["code"], old_header), {})
+        thresholds = {"code_lines": max_file_lines if file_size else max_func_lines,
+                      "branches": max_func_branches}
+        if any(limit > 0 and before.get(metric, 0) <= limit < meta.get(metric, 0)
+               for metric, limit in thresholds.items()):
+            hit["line"] = min(line for line in added if line >= header)
+            introduced.append(hit)
+    return introduced
+
+
 def check_structural_diff(
     diff_text: str,
     *,
@@ -2495,6 +2560,7 @@ def check_structural_diff(
 
     target_sources: Dict[str, Tuple[str, Optional[Set[int]]]] = {}
     extra_texts: Dict[str, str] = {}
+    preimages: Dict[str, Tuple[str, Dict[int, int]]] = {}
     changed_paths: List[str] = []
 
     for entry in files:
@@ -2506,19 +2572,23 @@ def check_structural_diff(
             continue
 
         added_lines = {ln for ln, _ in entry["added_lines"]}
-        net_delta = len(entry["added_lines"]) - len(entry["deleted_lines"])
         if not added_lines:
             continue
 
         source: Optional[str] = None
-        if root_path is not None and (root_path / path).is_file():
+        if entry["is_new"]:
+            source = "\n".join(text for _, text in entry["added_lines"])
+        elif root_path is not None and (root_path / path).is_file():
             try:
                 source = (root_path / path).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-        elif entry["is_new"]:
-            source = "\n".join(text for _, text in entry["added_lines"])
-
+        if source is not None and not _dc._is_test_file(path):
+            old = ("", {}) if entry["is_new"] else _preimage(source, entry)
+            if old is None:
+                source = None  # The supplied diff describes another checkout. Use its hunks below.
+            else:
+                preimages[path] = old
         if source is not None:
             target_sources[path] = (source, added_lines)
             extra_texts[path] = source
@@ -2538,11 +2608,8 @@ def check_structural_diff(
                 )
             )
             findings.extend(
-                check_god_growth_in_source(
-                    path,
-                    source,
-                    added_lines=added_lines,
-                    net_loc_delta=net_delta,
+                _size_findings_for_diff(
+                    path, source, preimages.get(path, ("", {})), added_lines,
                     max_func_lines=max_func_lines,
                     max_func_branches=max_func_branches,
                     max_file_lines=max_file_lines,
@@ -2600,6 +2667,7 @@ def check_structural_diff(
             target_sources,
             repo_root=root_path,
             severity=severity,
+            preimages=preimages,
         )
     )
     findings.extend(

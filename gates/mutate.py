@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -877,8 +878,43 @@ def generate_scoped_mutants(
     return mutants
 
 
-def _copy_ignore(_directory: str, entries: List[str]) -> Set[str]:
-    return {name for name in entries if name in COPY_IGNORE_DIRS or name.endswith((".pyc", ".pyo"))}
+def _within_root(root: Path, relative: str) -> Path:
+    """Check both the supplied path and its current destination, including during restoration."""
+    path = Path(relative)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"Mutation requires a relative path within the repository: {relative}")
+    resolved = (root / path).resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Mutation target resolves outside the repository copy: {relative}")
+    return resolved
+
+
+def _copy_mutation_workspace(root: Path, destination: Path) -> None:
+    """Copy regular files, then recreate internal aliases using only paths inside the copy."""
+    aliases: Dict[Path, Path] = {}
+
+    def ignore(directory: str, entries: List[str]) -> Set[str]:
+        skipped = set()
+        for name in entries:
+            path = Path(directory) / name
+            if name in COPY_IGNORE_DIRS or name.endswith((".pyc", ".pyo")):
+                skipped.add(name)
+            elif path.is_symlink():
+                skipped.add(name)
+                try:
+                    resolved = path.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if resolved.is_relative_to(root):
+                    aliases[path.relative_to(root)] = resolved.relative_to(root)
+        return skipped
+
+    shutil.copytree(root, destination, symlinks=False, ignore=ignore)
+    for alias, target in aliases.items():
+        link = destination / alias
+        copied_target = destination / target
+        if copied_target.exists():
+            link.symlink_to(os.path.relpath(copied_target, link.parent), target_is_directory=copied_target.is_dir())
 
 
 def _rewrite_cmd_for_copy(test_cmd: Sequence[str], src_root: Path, copy_root: Path) -> List[str]:
@@ -962,11 +998,33 @@ def _baseline_failure_report(
         "scope": {"files_targeted": [], "changed_lines": {}},
         "summary": {
             "mutants_generated": 0, "mutants_tested": 0, "killed": 0,
-            "survived": 0, "timed_out": 0, "kill_rate": None,
+            "survived": 0, "timed_out": 0, "runtime_errors": 0, "invalid": 0, "scored": 0, "kill_rate": None,
             "min_kill_rate": min_kill_rate,
         },
         "survived_mutants": [], "killed_mutants": [], "timed_out_mutants": [],
+        "runtime_error_mutants": [], "invalid_mutants": [],
     }
+
+
+def run_test_process(cmd: Sequence[str], root: Path, env: Dict[str, str],
+                     timeout_s: float) -> subprocess.CompletedProcess[str]:
+    """Bound a test command and its POSIX process group to the same deadline."""
+    posix = os.name == "posix"
+    with subprocess.Popen(cmd, cwd=root, env=env, start_new_session=posix,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as proc:
+        try:
+            output, _ = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            if posix:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # The process group finished before the signal.
+            else:
+                proc.kill()
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, output)
 
 
 def _run_baseline_check(
@@ -978,20 +1036,85 @@ def _run_baseline_check(
     """Run unmutated test command; return (passed, duration_s, returncode, error, output_tail)."""
     t0 = time.monotonic()
     try:
-        proc = subprocess.run(
-            effective_cmd, cwd=copy_root, env=env, capture_output=True,
-            text=True, timeout=max(timeout_s * 2.0, 20.0), check=False,
-        )
+        proc = run_test_process(effective_cmd, copy_root, env, max(timeout_s * 2.0, 20.0))
     except FileNotFoundError:
         return False, time.monotonic() - t0, None, f"Test command executable not found: {effective_cmd[0]}", ""
     except subprocess.TimeoutExpired:
         return False, time.monotonic() - t0, None, "Baseline test command timed out before mutation testing.", ""
     dur = time.monotonic() - t0
     if proc.returncode != 0:
-        tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-600:]
+        tail = proc.stdout.strip()[-600:]
         err = f"Baseline tests failed (exit {proc.returncode}); fix failing tests before mutation testing."
         return False, dur, proc.returncode, err, tail
     return True, dur, 0, "", ""
+
+
+_ASSERTION_FAILURE = re.compile(
+    r"^\s*(?:E\s+)?(?:AssertionError(?:\s*\[ERR_ASSERTION\])?(?:$|:)|"
+    r"assertionError:|code:\s*['\"]ERR_ASSERTION['\"]|"
+    r"error:\s*['\"]?AssertionError|Failed: (?:DID NOT RAISE|DID NOT WARN))"
+    r"|^E\s+assert\s",
+    re.MULTILINE,
+)
+
+
+def classify_test_exit(returncode: int, output: str) -> str:
+    """Only a recognizable assertion failure is evidence that a test killed the mutant."""
+    if returncode == 0:
+        return "survived"
+    if returncode == 1 and _ASSERTION_FAILURE.search(output):
+        return "killed"
+    return "runtime_error"
+
+
+def check_mutant_syntax(path: Path, *, env: Dict[str, str], timeout_s: float) -> Tuple[Optional[str], str]:
+    """Parse JS/TS without executing it. Unsupported runtimes and I/O failures are unscored."""
+    if path.suffix.lower() not in JS_TS_EXTENSIONS:
+        return None, ""
+    if path.suffix.lower() in {".ts", ".mts", ".cts"}:
+        # Node --check parses typed .ts files as JavaScript in some releases.
+        parse = "require('node:module').stripTypeScriptTypes(require('node:fs').readFileSync(process.argv[1], 'utf8'))"
+        cmd = ["node", "-e", parse, str(path.resolve())]
+    else:
+        cmd = ["node", "--check", str(path.resolve())]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=path.parent, env=env, capture_output=True,
+            text=True, errors="replace", timeout=timeout_s, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout", "Node syntax check timed out."
+    except OSError as exc:
+        return "runtime_error", str(exc)
+    output = (proc.stderr or proc.stdout).strip()
+    if proc.returncode != 0:
+        syntax_error = re.search(r"^SyntaxError(?: \[ERR_INVALID_TYPESCRIPT_SYNTAX\])?:", output, re.MULTILINE)
+        return ("invalid" if syntax_error else "runtime_error"), output[-600:]
+    return None, ""
+
+
+def run_mutant_command(cmd: Sequence[str], root: Path, env: Dict[str, str], timeout_s: float) -> Tuple[str, str]:
+    try:
+        proc = run_test_process(cmd, root, env, timeout_s)
+    except subprocess.TimeoutExpired:
+        return "timeout", "Test command timed out."
+    except OSError as exc:
+        return "runtime_error", str(exc)
+    return classify_test_exit(proc.returncode, proc.stdout), proc.stdout.strip()[-600:]
+
+
+def _replace_copy_text(root: Path, relative: str, source: str) -> None:
+    # Replace the directory entry, so even a hard link created by a test cannot
+    # cause a write through to the original inode.
+    target = _within_root(root, relative)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        temp.write(source.encode("utf-8"))
+        staged = Path(temp.name)
+    try:
+        shutil.copymode(target, staged)
+        staged.replace(target)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _evaluate_mutants(
@@ -1001,28 +1124,24 @@ def _evaluate_mutants(
     effective_cmd: Sequence[str],
     env: Dict[str, str],
     timeout_s: float,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    killed_list: List[Dict[str, Any]] = []
-    survived_list: List[Dict[str, Any]] = []
-    timed_out_list: List[Dict[str, Any]] = []
+) -> Dict[str, List[Dict[str, Any]]]:
+    outcomes: Dict[str, List[Dict[str, Any]]] = {
+        "survived": [], "killed": [], "timeout": [], "runtime_error": [], "invalid": [],
+    }
     for mutant in selected_mutants:
         rel = mutant["file"]
-        target_file = copy_root / rel
-        pub = _public_mutant_record(mutant)
+        _replace_copy_text(copy_root, rel, mutant["mutated_source"])
         try:
-            target_file.write_text(mutant["mutated_source"], encoding="utf-8")
-            try:
-                proc = subprocess.run(
-                    effective_cmd, cwd=copy_root, env=env, capture_output=True,
-                    text=True, timeout=timeout_s, check=False,
-                )
-                (killed_list if proc.returncode != 0 else survived_list).append(pub)
-            except subprocess.TimeoutExpired:
-                killed_list.append(pub)
-                timed_out_list.append(pub)
+            status, detail = check_mutant_syntax(_within_root(copy_root, rel), env=env, timeout_s=timeout_s)
+            if status is None:
+                status, detail = run_mutant_command(effective_cmd, copy_root, env, timeout_s)
+            record = _public_mutant_record(mutant)
+            if status in {"invalid", "runtime_error", "timeout"}:
+                record["detail"] = detail
+            outcomes[status].append(record)
         finally:
-            target_file.write_text(originals[rel], encoding="utf-8")
-    return killed_list, survived_list, timed_out_list
+            _replace_copy_text(copy_root, rel, originals[rel])
+    return outcomes
 
 
 def _default_test_cmd_for_targets(targets: Dict[str, Optional[Set[int]]]) -> List[str]:
@@ -1051,34 +1170,28 @@ def run_diff_mutation(
             error=f"Repository root directory not found: {src_root}",
         )
 
+    for rel in targets:
+        _within_root(src_root, rel)
+
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     with tempfile.TemporaryDirectory(prefix="antislop_mutate_") as tmp:
-        copy_root = Path(tmp) / src_root.name
-        shutil.copytree(src_root, copy_root, symlinks=True, ignore=_copy_ignore)
+        copy_root = Path(tmp).resolve() / src_root.name
+        _copy_mutation_workspace(src_root, copy_root)
         effective_cmd = _rewrite_cmd_for_copy(cmd_list, src_root, copy_root)
-
-        base_ok, base_dur, base_rc, base_err, base_tail = _run_baseline_check(
-            effective_cmd, copy_root, env, timeout_s
-        )
-        if not base_ok:
-            return _baseline_failure_report(
-                mode=mode, cmd_list=cmd_list, min_kill_rate=min_kill_rate,
-                error=base_err, returncode=base_rc, duration_s=base_dur, output_tail=base_tail,
-            )
 
         valid_targets = [
             (_dc._normalize_relpath(rel), targets[rel])
             for rel in sorted(targets)
             if is_mutable_path(_dc._normalize_relpath(rel))
-            and (copy_root / _dc._normalize_relpath(rel)).is_file()
+            and _within_root(copy_root, _dc._normalize_relpath(rel)).is_file()
         ]
         originals: Dict[str, str] = {}
         changed_lines_map: Dict[str, Optional[List[int]]] = {}
         buckets: List[List[Dict[str, Any]]] = []
         for rel, line_set in valid_targets:
-            text = (copy_root / rel).read_text(encoding="utf-8")
+            text = _within_root(copy_root, rel).read_text(encoding="utf-8")
             originals[rel] = text
             changed_lines_map[rel] = sorted(line_set) if line_set is not None else None
             bucket = generate_scoped_mutants(rel, text, target_lines=line_set, max_per_file=max_mutants)
@@ -1086,32 +1199,56 @@ def run_diff_mutation(
                 buckets.append(bucket)
 
         selected = _interleave_buckets(buckets, max_mutants)
-        killed_list, survived_list, timed_out_list = _evaluate_mutants(
+        baseline = {"passed": None, "returncode": None, "duration_s": 0.0, "error": None}
+        if selected:
+            base_ok, base_dur, base_rc, base_err, base_tail = _run_baseline_check(
+                effective_cmd, copy_root, env, timeout_s
+            )
+            if not base_ok:
+                return _baseline_failure_report(
+                    mode=mode, cmd_list=cmd_list, min_kill_rate=min_kill_rate,
+                    error=base_err, returncode=base_rc, duration_s=base_dur, output_tail=base_tail,
+                )
+            baseline.update(passed=True, returncode=0, duration_s=round(base_dur, 3))
+        outcomes = _evaluate_mutants(
             selected, originals, copy_root, effective_cmd, env, timeout_s
         )
 
         tested = len(selected)
-        kill_rate: Optional[float] = round(len(killed_list) / tested, 4) if tested > 0 else None
-        passed_gate = True if tested == 0 else (kill_rate is not None and kill_rate >= min_kill_rate)
+        killed = len(outcomes["killed"])
+        scored = killed + len(outcomes["survived"])
+        kill_rate = killed / scored if scored else None
+        passed_gate = kill_rate is not None and kill_rate >= min_kill_rate
+        if tested == 0:
+            exit_code = 3
+        elif not scored:
+            exit_code = 2
+        else:
+            exit_code = 0 if passed_gate else 1
         return {
             "ok": passed_gate,
-            "exit_code": 0 if passed_gate else 1,
+            "exit_code": exit_code,
             "mode": mode,
             "test_cmd": cmd_list,
-            "baseline": {"passed": True, "returncode": 0, "duration_s": round(base_dur, 3), "error": None},
+            "baseline": baseline,
             "scope": {"files_targeted": [rel for rel, _ in valid_targets], "changed_lines": changed_lines_map},
             "summary": {
                 "mutants_generated": sum(len(b) for b in buckets),
                 "mutants_tested": tested,
-                "killed": len(killed_list),
-                "survived": len(survived_list),
-                "timed_out": len(timed_out_list),
-                "kill_rate": kill_rate,
+                "scored": scored,
+                "killed": killed,
+                "survived": len(outcomes["survived"]),
+                "timed_out": len(outcomes["timeout"]),
+                "runtime_errors": len(outcomes["runtime_error"]),
+                "invalid": len(outcomes["invalid"]),
+                "kill_rate": round(kill_rate, 4) if kill_rate is not None else None,
                 "min_kill_rate": min_kill_rate,
             },
-            "survived_mutants": survived_list,
-            "killed_mutants": killed_list,
-            "timed_out_mutants": timed_out_list,
+            "survived_mutants": outcomes["survived"],
+            "killed_mutants": outcomes["killed"],
+            "timed_out_mutants": outcomes["timeout"],
+            "runtime_error_mutants": outcomes["runtime_error"],
+            "invalid_mutants": outcomes["invalid"],
         }
 
 
@@ -1167,6 +1304,9 @@ def format_mutation_report(report: Dict[str, Any], *, markdown: bool = False) ->
     header = ["## Anti-Slop Diff-Scoped Mutation Report", ""] if markdown else [
         "Anti-Slop Diff-Scoped Mutation Report", "=====================================",
     ]
+    if baseline["passed"] is None:
+        return "\n".join(header + ["No mutable executable Python or JS/TS lines found in the selected scope.",
+                                   "Baseline test command skipped."])
     if not baseline["passed"]:
         status_line = f"- **Baseline tests:** FAILED ({baseline['error']})" if markdown else f"Baseline tests: FAILED ({baseline['error']})"
         lines = header + [status_line]
@@ -1185,7 +1325,8 @@ def format_mutation_report(report: Dict[str, Any], *, markdown: bool = False) ->
         lines = header + [
             f"- **Baseline tests:** PASSED ({baseline['duration_s']:.2f}s)",
             f"- **Targeted files:** {n_files}",
-            f"- **Mutants:** {tested} tested, {killed} killed ({timed_out} timed out), {surv_n} survived",
+            f"- **Mutants:** {tested} selected, {summary['scored']} scored, {killed} killed, {surv_n} survived",
+            f"- **Unscored:** {timed_out} timed out, {summary['runtime_errors']} runtime errors, {summary['invalid']} invalid",
             f"- **Kill rate:** {rate_str} (threshold: {min_rate:.0%}) -> **{status}**",
             "",
         ]
@@ -1193,15 +1334,14 @@ def format_mutation_report(report: Dict[str, Any], *, markdown: bool = False) ->
         lines = header + [
             f"Baseline tests: PASSED ({baseline['duration_s']:.2f}s)",
             f"Targeted files: {n_files}",
-            f"Mutants tested: {tested} | Killed: {killed} ({timed_out} timed out) | Survived: {surv_n}",
+            f"Mutants selected: {tested} | Scored: {summary['scored']} | Killed: {killed} | Survived: {surv_n}",
+            f"Unscored: {timed_out} timed out, {summary['runtime_errors']} runtime errors, {summary['invalid']} invalid",
             f"Kill rate: {rate_str} (minimum: {min_rate:.0%}) -> {status}",
             "",
         ]
-    if tested == 0:
-        lines.append("No mutable executable Python or JS/TS lines found in the selected scope.")
-    elif not survived:
+    if tested == killed:
         lines.append(f"All {tested} mutants on your changed lines were killed by the test suite.")
-    else:
+    elif survived:
         lines.extend(_format_survived_section(survived, markdown=markdown))
     return "\n".join(lines).rstrip()
 

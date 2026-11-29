@@ -7,7 +7,7 @@ Dispatches to all anti-slop subcommands with zero third-party dependencies:
   - diff:   deterministic diff and Markdown prose gate
   - learn:  verified human-gated self-learning loop, optional library, and mining
   - mutate: diff-scoped Python and JS/TS mutation testing in an isolated temp copy
-  - verify: live end-to-end and real-artifact verification with tamper-evident receipts
+  - verify: live end-to-end and real-artifact verification with unkeyed SHA-256 checksums
   - hook:   Claude Code, Antigravity, and Codex lifecycle hooks + installer
   - api:    model API and harness configuration validator
   - skill:  inspect or install the bundled agent workflow skill (SKILL.md)
@@ -38,7 +38,7 @@ SUBCOMMAND_TARGETS: Dict[str, Tuple[str, str]] = {
     "diff": ("gates.diff_check", "Run deterministic diff and Markdown prose gate."),
     "learn": ("gates.learn", "Manage verified self-learning rules, optional packs, and pattern mining."),
     "mutate": ("gates.mutate", "Run diff-scoped Python and JS/TS mutation testing in an isolated temp copy."),
-    "verify": ("gates.verify", "Run live end-to-end and real-artifact verification with tamper-evident receipts."),
+    "verify": ("gates.verify", "Run live end-to-end and real-artifact verification with unkeyed SHA-256 checksums."),
     "hook": ("gates.hooks.run_diff_gate_hook", "Run or install Claude Code, Antigravity, and Codex lifecycle hooks."),
     "api": ("gates.api_checks", "Validate model API and harness JSON configs."),
 }

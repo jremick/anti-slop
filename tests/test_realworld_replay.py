@@ -111,6 +111,26 @@ class ReplayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.external_cache(runner.ROOT / "accidental-cache")
 
+    def test_scored_revision_checks_gates_and_replay_inputs_but_allows_report_outputs(self):
+        root = self.cache / "source"
+        (root / "gates").mkdir()
+        engine = root / "gates" / "review.py"
+        engine.write_text("def rules(): return []\n")
+        harness = root / "benchmarks" / "realworld"
+        harness.mkdir(parents=True)
+        (harness / "runner.py").write_text("# fixture\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "engine")
+        (harness / "example-report.json").write_text("{}")
+        self.assertEqual(runner.scored_revision(root), git(root, "rev-parse", "HEAD"))
+        engine.write_text("def rules(): return ['changed']\n")
+        with self.assertRaisesRegex(runner.ReplayError, "uncommitted"):
+            runner.scored_revision(root)
+        git(root, "restore", str(engine))
+        (harness / "new_adapter.py").write_text("# different import\n")
+        with self.assertRaisesRegex(runner.ReplayError, "uncommitted"):
+            runner.scored_revision(root)
+
     def test_skipped_selection_does_not_pass(self):
         self.assertTrue(all_skipped("Ran 1 test in 0.1s\n\nOK (skipped=1)\n"))
         self.assertTrue(all_skipped("1..0\n# pass 0\n# fail 0\n"))
@@ -155,4 +175,12 @@ class ReplayTest(unittest.TestCase):
         summary = runner.summarize(rows)
         self.assertEqual(summary["FN"], 1)
         self.assertEqual(summary["unverified"], 1)
-        self.assertIsNone(summary["control_false_positive_rate"])
+        self.assertNotIn("control_false_positive_rate", summary)
+
+    def test_feasibility_summary_counts_each_mutation_outcome(self):
+        statuses = ["timeout", "killed", "runtime_error", "timeout", "inconclusive", "invalid"]
+        detectors = {"findings": [], "mutation": {"mutants": [{"status": s} for s in statuses]}}
+        rows = [{"status": "verified", "classification": "FN", "detectors": detectors}]
+        self.assertEqual(runner.summarize(rows)["mutation_outcomes"], {
+            "killed": 1, "survived": 0, "runtime_error": 1, "timeout": 2, "inconclusive": 1, "invalid": 1,
+        })

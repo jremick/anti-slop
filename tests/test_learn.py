@@ -216,7 +216,7 @@ class SelfLearningLoopTests(unittest.TestCase):
             )
 
     def test_tampered_approved_rule_fails_closed_and_prompt_rule_guards_work(self) -> None:
-        # 1. Tampering with pattern after approval disables enforcement (fail-closed).
+        # Every consumer rejects inconsistent approval evidence, including list.
         learn.capture_pattern(
             self.store,
             title="No raw eval",
@@ -233,10 +233,20 @@ class SelfLearningLoopTests(unittest.TestCase):
         self.assertEqual(len(learn.load_active_deterministic_rules(self.store)), 1)
 
         # Mutate pattern directly in JSON without re-verifying/re-approving.
-        raw = json.loads(self.store.read_text(encoding="utf-8"))
+        intact = self.store.read_text(encoding="utf-8")
+        raw = json.loads(intact)
         raw["rules"][0]["proposal"]["pattern"] = r"\bexec\s*\("
         self.store.write_text(json.dumps(raw, indent=2), encoding="utf-8")
-        self.assertEqual(learn.load_active_deterministic_rules(self.store), [])
+        for reader in (learn.load_store, learn.load_active_deterministic_rules, learn.export_approved_prompt_rules):
+            with self.subTest(reader=reader.__name__), self.assertRaisesRegex(learn.LearnError, "L-001"):
+                reader(self.store)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "gates/learn.py"), "--store", str(self.store), "list"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("L-001", proc.stderr)
+        self.store.write_text(intact, encoding="utf-8")
 
         # 2. Prompt rule requires why_not_deterministic and <= 45 words.
         learn.capture_pattern(
@@ -277,6 +287,17 @@ class SelfLearningLoopTests(unittest.TestCase):
         exported = learn.export_approved_prompt_rules(self.store)
         self.assertIn("L-002", exported)
         self.assertIn("standard/core.md", exported)
+
+    def test_malformed_rule_entries_raise_configuration_error(self) -> None:
+        self.store.parent.mkdir(parents=True)
+        for entry in (None, [], "rule", {}, {"id": "L-001", "status": "missing"},
+                      {"id": "L-001", "status": "captured", "approval": {"approved_by": "owner"}},
+                      {"id": "L-001", "status": "retired", "retirement": None}):
+            with self.subTest(entry=entry):
+                self.store.write_text(json.dumps({"schema_version": learn.SCHEMA_VERSION,
+                                                  "next_id": 2, "rules": [entry]}), encoding="utf-8")
+                with self.assertRaises(learn.LearnError):
+                    learn.load_store(self.store)
 
     def test_cli_end_to_end_workflow(self) -> None:
         cli = [sys.executable, "-B", str(REPO_ROOT / "gates/learn.py"), "--store", str(self.store), "--repo-root", str(self.root)]
@@ -358,13 +379,15 @@ class SelfLearningLoopTests(unittest.TestCase):
             "approved_proposal_sha256": prop_hash,
         }
         self.store.write_text(json.dumps(raw, indent=2), encoding="utf-8")
-        self.assertEqual(learn.load_active_deterministic_rules(self.store), [])
+        with self.assertRaises(learn.LearnError):
+            learn.load_active_deterministic_rules(self.store)
 
         # Also fail closed if approved_by is blank even when verification passed.
         raw["rules"][0]["verification"] = {"passed": True, "proposal_sha256": prop_hash}
         raw["rules"][0]["approval"]["approved_by"] = "   "
         self.store.write_text(json.dumps(raw, indent=2), encoding="utf-8")
-        self.assertEqual(learn.load_active_deterministic_rules(self.store), [])
+        with self.assertRaises(learn.LearnError):
+            learn.load_active_deterministic_rules(self.store)
 
         # 2. Recursive ** globs match zero or more intermediate directories.
         self.assertTrue(learn._matches_file_glob("src/app.py", "src/**/*.py"))
