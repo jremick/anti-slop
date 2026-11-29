@@ -392,6 +392,8 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
 
     def test_checksum_cli_and_v1_compatibility(self) -> None:
         command = f"{sys.executable} -B app.py"
+        (self.root / "artifact.txt").write_text("updated artifact\n", encoding="utf-8")
+        subprocess.run(["git", "config", "color.ui", "never"], cwd=self.root, check=True)
         proc = self._run_verify("--cmd", command, "--checksum", "checks.json", "--json")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
@@ -407,6 +409,7 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
         canonical = json.dumps(stored, sort_keys=True, separators=(",", ":")).encode()
         stored["receipt_sha256"] = hashlib.sha256(canonical).hexdigest()
         path.write_text(json.dumps(stored))
+        subprocess.run(["git", "config", "color.ui", "always"], cwd=self.root, check=True)
         check = self._run_verify("--checksum", "checks.json", "--check-checksum", "--json")
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         result = json.loads(check.stdout)

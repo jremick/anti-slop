@@ -49,6 +49,57 @@ class PolicyTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", str(SCRIPT.with_name("review.py")), "--json", *args],
                               cwd=self.root, input="", capture_output=True, text=True)
 
+    def test_unreadable_supplied_patches_exit_two(self):
+        (self.root / ".gitattributes").write_text("*.py -diff\n")
+        path = self.root / "café and tea.py"
+        path.write_text("value = 1\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "baseline")
+        path.write_text("value = 2\n")
+        binary = self.git("diff", "--no-color")
+        color = self.git("diff", "--color=always", "--text")
+        self.assertIn("Binary files ", binary)
+        self.assertIn("\x1b[", color)
+        patch_file = self.root / "input.patch"
+        for patch, reason in ((color, "ANSI"), (binary, "Binary")):
+            patch_file.write_text(patch)
+            for command, source, options in (
+                ("diff", "-", ["--exclude", "*.py", "--allow-protected-edit"]),
+                ("review", str(patch_file), []),
+                ("mutate", "-", []),
+                ("learn check", "-", []),
+                ("audit", str(patch_file), ["--spec", "Keep behavior", "--print-prompt",
+                                             "--author-provider", "openai", "--auditor", "claude"]),
+            ):
+                with self.subTest(reason=reason, command=command):
+                    result = subprocess.run(
+                        [sys.executable, "-B", str(SCRIPT.with_name("cli.py")), *command.split(),
+                         "--diff", source, *options],
+                        cwd=self.root, input=patch if source == "-" else "", capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(reason, result.stderr)
+
+    def test_binary_notices_check_both_paths_and_leave_text_hunks_intact(self):
+        for old, new in (("a/old.py", "b/new.bin"), ("/dev/null", "b/NEW.JS"), ("a/file.py", "/dev/null")):
+            with self.subTest(old=old, new=new), self.assertRaisesRegex(ValueError, "Binary"):
+                diff_check.parse_unified_diff(f"Binary files {old} and {new} differ\n")
+        asset = "diff --git a/cover.png b/cover.png\nBinary files a/cover.png and b/cover.png differ\n"
+        old, new = "a/dir and b/tool.py", "b/art.png"
+        with self.assertRaisesRegex(ValueError, "Binary"):
+            diff_check.parse_unified_diff(f"diff --git {old} {new}\nBinary files {old} and {new} differ\n")
+        hunk = "diff --git a/notes.txt b/notes.txt\n@@ -0,0 +1 @@\n+Binary files a/x.py and b/x.py differ\n"
+        self.assertEqual(diff_check.parse_unified_diff(asset + hunk)["stats"]["added_lines"], 1)
+
+        # A raw 8-bit CSI must survive decoding long enough to be rejected. The
+        # same byte inside a valid UTF-8 character is ordinary source text.
+        command = [sys.executable, "-B", str(SCRIPT), "--diff", "-"]
+        for data, expected in ((b"\x9b31m" + hunk.encode(), 2), (hunk.replace("Binary", "Û").encode(), 0),
+                               (hunk.encode().replace(b"Binary", b"\xff"), 0)):
+            with self.subTest(data=data):
+                proc = subprocess.run(command, cwd=self.root, input=data, capture_output=True)
+                self.assertEqual(proc.returncode, expected, proc.stderr)
+
     def test_review_includes_untracked_metadata_and_non_code_locked_files(self):
         lock = self.root / LOCK
         lock.parent.mkdir()

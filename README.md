@@ -13,7 +13,7 @@
   <img alt="A hook flags a new test skip. The agent removes the skip, fixes the code and runs the check again." src="docs/assets/hook-loop-light.svg">
 </picture>
 
-The core uses only the Python 3.11+ standard library. This checkout contains the untagged `1.0.0-rc.1` release candidate. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
+The core uses only the Python 3.11+ standard library. This checkout contains the `1.0.0-rc.1` release candidate. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
 
 ## How it works
 

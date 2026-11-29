@@ -1,5 +1,7 @@
 # Continuous Evals, Self-Learning, and Model Onboarding
 
+> **29 November 2026 — Superseded EV1/EV2 claims.** The repair arm received extra turns, and its grader reused the repair gate’s checks. The experiments cannot isolate a causal effect of gating. The original EV1 and EV2 figures below use the archived scorer. For the release-candidate regrade and independent endpoint, see [What the benchmarks measured](../README.md#what-the-benchmarks-measured).
+
 Static rule sets go stale as codebases change and new frontier models drop. Rules that once prevented real regressions can become dead weight, while newly emerging failure modes slip past older checks.
 
 This guide defines the repeatable operating loop that keeps `anti-slop` grounded in evidence: local telemetry and git mining, automated 3-way verification, objective multi-turn keep/drop decisions, repeatable onboarding for new models, and explicit rule retirement. Keep this document outside standing prompts (`standard/core.md` remains pinned at `<= 300` words).

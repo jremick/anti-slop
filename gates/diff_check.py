@@ -21,7 +21,7 @@ Checks unified diffs, modified file lists, and PR bodies for:
      false-positiving on CLI flags, globs, URLs, prose slash-pairs, or code
      identifiers.
 
-Stdlib Python only (zero external dependencies). Exits 0 on 0 errors, 1 on error.
+Stdlib Python only. Exits 0 on success, 1 on findings, and 2 on input errors.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -168,7 +169,7 @@ PYTEST_CONFIG_SECTIONS = {
     "setup.cfg": {"tool:pytest"}, "pyproject.toml": {"tool.pytest", "tool.pytest.ini_options"},
     "pytest.toml": {"pytest"}, ".pytest.toml": {"pytest"},
 }
-PYTEST_SELECTION_OPTION = re.compile(r"""(?:^|[\s'",\[])(-k|--ignore(?:-glob)?)(?=[\s'"=,\]]|$)""")
+PYTEST_SELECTION_OPTION = re.compile(r"(-[km]|--(?:deselect|ignore(?:-glob)?)(?==|$))")
 JS_RUNNER_CONFIG = re.compile(r"(jest|vitest)\.config\.(?:[cm]?[jt]s)$")
 
 PY_TYPE_IGNORE_RE = re.compile(r"#\s*type\s*:\s*ignore\b(.*)$", re.IGNORECASE)
@@ -732,8 +733,43 @@ def _git_header_paths(header: str) -> Tuple[str, str]:
     return "", ""
 
 
+class PatchFormatError(ValueError):
+    """The supplied patch cannot be inspected as plain unified text."""
+
+
+def _binary_notice_paths(names: str, git_header: str) -> Tuple[str, str]:
+    # Git leaves spaces unquoted. Match the actual header when a filename
+    # itself contains the separator, e.g. "dir and b/tool.py".
+    for separator in re.finditer(" and ", names):
+        old, new = names[:separator.start()], names[separator.end():]
+        if git_header == f"{old} {new}" or old == "/dev/null" or new == "/dev/null":
+            return _git_path(old), _git_path(new)
+    old, _, new = names.rpartition(" and ")
+    return _git_path(old), _git_path(new)
+
+
+def validate_patch_text(diff_text: str) -> None:
+    # Surrogate escapes represent standalone 8-bit controls in a non-UTF-8 patch.
+    if re.search(r"[\x1b\x90\x98\x9b-\x9f\udc90\udc98\udc9b-\udc9f]", diff_text):
+        raise PatchFormatError("Patch contains ANSI escape sequences. Regenerate it with git diff --no-color.")
+    if "Binary files " in diff_text:
+        git_header = ""
+        code_extensions = CODE_EXTENSIONS | {".mts", ".cts"}  # Include TypeScript mutation targets.
+        for line in diff_text.splitlines():
+            if line.startswith("diff --git "):
+                git_header = line.removeprefix("diff --git ")
+            elif line.startswith("Binary files ") and line.endswith(" differ"):
+                names = line.removeprefix("Binary files ").removesuffix(" differ")
+                for path in _binary_notice_paths(names, git_header):
+                    if Path(path).suffix.lower() in code_extensions:
+                        raise PatchFormatError(
+                            f"Binary difference for code path {path!r}. Regenerate the patch with git diff --text."
+                        )
+
+
 def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
     """Parse a unified diff string into per-file hunks and line statistics."""
+    validate_patch_text(diff_text)
     files: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
     current_hunk: Optional[Dict[str, Any]] = None
@@ -1414,6 +1450,16 @@ def _find_py_hunk_silent_catches(
     return hits
 
 
+def _collection_item_nodes(parent: ast.AST) -> Iterator[ast.AST]:
+    for node in ast.iter_child_nodes(parent):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) and any(
+            isinstance(arg, ast.arg) and arg.arg == "items" for arg in ast.iter_child_nodes(node.args)
+        ):
+            continue
+        yield node
+        yield from _collection_item_nodes(node)
+
+
 def _pytest_hook_skips(source: str) -> Iterator[Tuple[int, str]]:
     try:
         tree = ast.parse(source)
@@ -1427,26 +1473,37 @@ def _pytest_hook_skips(source: str) -> Iterator[Tuple[int, str]]:
                 if isinstance(node, ast.Return) and isinstance(node.value, ast.Constant) and node.value.value is True:
                     yield node.lineno, "pytest_ignore_collect returns True"
         elif hook.name == "pytest_collection_modifyitems":
-            for node in ast.walk(hook):
+            for node in _collection_item_nodes(hook):
                 if isinstance(node, ast.Call) and _dotted_name(node.func) == "items.clear":
                     yield node.lineno, "items.clear()"
-                elif isinstance(node, (ast.Delete, ast.Assign)):
-                    if isinstance(node, ast.Assign) and not (
-                        isinstance(node.value, (ast.List, ast.Tuple)) and not node.value.elts
-                    ):
-                        continue
-                    if any(isinstance(t, ast.Subscript) and _dotted_name(t.value) == "items"
-                           and isinstance(t.slice, ast.Slice) for t in node.targets):
-                        yield node.lineno, "collection item slice removal"
+                elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del))
+                      and isinstance(node.slice, ast.Slice) and _dotted_name(node.value) == "items"):
+                    yield node.lineno, "collection item slice modification"
+
+
+def _pytest_addopts_tokens(line: str, name: str, toml_array: bool) -> List[str]:
+    # Array entries are already arguments. A TOML scalar contains the shell
+    # command line inside a quoted string and needs a second tokenization.
+    lexer = shlex.shlex(line, posix=True)
+    lexer.whitespace_split = True
+    if toml_array:
+        lexer.whitespace += "[],"
+    try:
+        tokens = list(lexer)
+        if name.endswith(".toml") and not toml_array and len(tokens) == 1:
+            return shlex.split(tokens[0])
+        return tokens
+    except ValueError:
+        return []  # A partial patch may omit the opening or closing quote.
 
 
 def _pytest_addopts_skips(name: str, source: str) -> Iterator[Tuple[int, str]]:
-    in_pytest = in_addopts = False
+    in_pytest = in_addopts = toml_array = False
     for lineno, raw in enumerate(source.splitlines(), 1):
-        line = raw.partition("#")[0].strip()
-        if not line or line.startswith(";"):
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
             continue
-        header = re.fullmatch(r"\[([\w.:-]+)\]", line)
+        header = re.fullmatch(r"\[([\w.:-]+)\](?:\s*#.*)?", line)
         if header:
             in_pytest = header[1] in PYTEST_CONFIG_SECTIONS[name]
             in_addopts = False
@@ -1456,10 +1513,13 @@ def _pytest_addopts_skips(name: str, source: str) -> Iterator[Tuple[int, str]]:
             if assignment:
                 in_addopts = assignment[1] == "addopts"
                 line = assignment[2]
+                toml_array = name.endswith(".toml") and line.startswith("[")
             if in_addopts:
-                option = PYTEST_SELECTION_OPTION.search(line)
-                if option:
-                    yield lineno, f"pytest addopts {option[1]}"
+                for token in _pytest_addopts_tokens(line, name, toml_array):
+                    option = PYTEST_SELECTION_OPTION.match(token)
+                    if option:
+                        yield lineno, f"pytest addopts {option[1]}"
+                        break
 
 
 def _npm_test_script_skips(source: str) -> Iterator[Tuple[int, str]]:
@@ -2807,11 +2867,12 @@ def check_diff(
     if no_budget:
         max_net_loc = 0
         max_files = 0
-    unfiltered = diff_text
+    parsed = parse_unified_diff(diff_text)
+    unfiltered_files = parsed["files"]
     exclude_patterns = _compile_exclude_patterns(exclude)
     if exclude_patterns:
         diff_text = _filter_unified_diff(diff_text, exclude_patterns)
-    parsed = parse_unified_diff(diff_text)
+        parsed = parse_unified_diff(diff_text)
     files = parsed["files"]
     stats = parsed["stats"]
     errors: List[Dict[str, Any]] = []
@@ -2851,8 +2912,7 @@ def check_diff(
 
     # Exclusions affect review noise and budgets, never protected paths.
     if protected_compiled:
-        protected_files = parse_unified_diff(unfiltered)["files"] if exclude_patterns else files
-        for entry in protected_files:
+        for entry in unfiltered_files:
             finding = _protected_finding(entry["path"], entry["old_path"], protected_compiled)
             if finding:
                 errors.append(finding)

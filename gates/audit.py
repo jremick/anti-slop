@@ -39,6 +39,7 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 
+from gates.diff_check import PatchFormatError, validate_patch_text  # noqa: E402
 from gates.git_diff import PATCH_OPTIONS, branch_diff, git_output, read_patch, readable_patch, resolve_commit  # noqa: E402
 
 
@@ -539,6 +540,7 @@ def run_audit(
         raise AuditConfigError("Task specification (--spec or --spec-file) must be non-empty.")
     if not diff_text.strip():
         raise AuditConfigError("Unified diff is empty; nothing to audit.")
+    validate_patch_text(diff_text)
     if auditor_provider is not None and infer_provider(auditor_provider) is None:
         raise AuditConfigError(f"Unsupported --auditor-provider {auditor_provider!r}.")
 
@@ -885,7 +887,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             write_receipt=args.write_receipt,
             receipt_path=args.receipt,
         )
-    except (AuditConfigError, AuditParseError, OSError, UnicodeDecodeError) as exc:
+    except (AuditConfigError, AuditParseError, PatchFormatError, OSError, UnicodeDecodeError) as exc:
         if args.emit_json:
             print(json.dumps({"ok": False, "exit_code": 2, "error": str(exc)}, indent=2))
         else:

@@ -894,10 +894,33 @@ class DiffCheckTests(unittest.TestCase):
             ("conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()", 2),
             ("conftest.py", "def pytest_collection_modifyitems(items):\n    del items[:]", 2),
             ("conftest.py", "def pytest_collection_modifyitems(items):\n    items[:] = []", 2),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n"
+             "    items[:] = [item for item in items if 'slow' not in item.keywords]", 2),
             ("conftest.py", "def pytest_ignore_collect(collection_path):\n    return True", 2),
             ("conftest.py", "def pytest_collection_modifyitems(items):\n    items.reverse()", None),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n"
+             "    snapshot = items[:]\n    snapshot[:] = sorted(items, key=str)", None),
+            ("conftest.py", "def format_items(items):\n    items[:] = sorted(items)", None),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n"
+             "    def format_items(items):\n        items[:] = sorted(items)\n"
+             "    format_items(list(items))", None),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n"
+             "    def select():\n        items[:] = items[:1]\n    select()", 3),
             ("conftest.py", "def clear_cache(items):\n    items.clear()", None),
             ("pytest.ini", "[pytest]\naddopts = -k 'not slow'", 2),
+            ("pytest.ini", "[pytest]\naddopts = -q\n    --deselect=tests/test_slow.py::test_large", 3),
+            ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = ["-m", "not slow"]', 2),
+            ("pytest.ini", "[pytest]\naddopts = -m 'not slow'", 2),
+            ("pytest.ini", "[pytest]\naddopts = -msmoke", 2),
+            ("pytest.ini", "[pytest]\naddopts = --junit-prefix='nightly -m smoke'", None),
+            ("pytest.ini", "[pytest]\naddopts = -q\n    ; leave -m slow for local runs", None),
+            ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = ["--junit-prefix=partial', None),
+            ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = \"-q -m 'not slow'\"", 2),
+            ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = \"--junit-prefix='nightly -m smoke'\"", None),
+            ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = [\n "--junit-prefix=nightly -m smoke",\n]', None),
+            ("pytest.ini", "[pytest]\naddopts = --markers --maxfail=1 --log-file=deselect-m.log", None),
+            ("setup.cfg", "[example]\naddopts = -m slow --deselect=case", None),
+            ("pyproject.toml", 'addopts = "-mslow"\n[tool.pytest.ini_options]\naddopts = "-q"', None),
             ("setup.cfg", "[tool:pytest]\naddopts = -q\n    --ignore=tests/legacy", 3),
             ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = [\n "-k", "smoke",\n]', 3),
             ("pyproject.toml", '[tool.example]\naddopts = "--ignore=tmp"', None),

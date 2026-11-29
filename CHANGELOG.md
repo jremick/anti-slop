@@ -2,10 +2,11 @@
 
 `VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `1.0.0-rc.1`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
 
-## 1.0.0-rc.1 — 29 November 2026 (untagged release candidate)
+## 1.0.0-rc.1 — 29 November 2026
 
 - Hooks use a session baseline for committed and untracked changes, protect rule and lock files, and allow the verifier and auditor to save their reports under the default policy. Unexpected hook errors block completion.
-- The Action reads policy from its base commit. Gate-generated diffs request text even for files marked `-diff`. Git base arguments are validated. The diff gate detects more focused tests and pytest collection changes.
+- The Action reads policy from its base commit. Gate-generated diffs disable color and request text even for files marked `-diff`. The diff gate rejects patches containing ANSI escapes or binary difference notices for code files. Git base arguments are validated.
+- The diff gate detects focused tests, pytest `addopts` selectors including `--deselect` and `-m`, and slice assignments to `items` in the pytest collection hook.
 - Mutation scores now use runner-reported test failures, including exceptions from code under test. Timeouts and infrastructure failures are reported separately. The README compares the new EV1 and EV2 scores with the archived results and explains the effect of extra repair turns. [Benchmark results](README.md#what-the-benchmarks-measured)
 - Verification and audit reports use unkeyed SHA-256 checksums. Anyone with write access can recompute them. Rule approval records the supplied reviewer name. [Threat model](README.md#threat-model--known-bypasses)
 

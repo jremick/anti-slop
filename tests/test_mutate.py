@@ -266,6 +266,20 @@ class MutateIntegrationCliTests(unittest.TestCase):
         all_muts = data["killed_mutants"] + data["survived_mutants"]
         self.assertTrue(all(m["line"] >= 6 for m in all_muts), msg=all_muts)
 
+    def test_forced_git_color_preserves_branch_mutation_scope(self) -> None:
+        self._write_sample_repo()
+        subprocess.run(["git", "config", "color.ui", "always"], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qam", "implement compute_total"], cwd=self.root, check=True)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(MUTATE_SCRIPT), "--repo-root", str(self.root),
+             "--base", "HEAD^", "--max-mutants", "1", "--json"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["scope"]["files_targeted"], ["pkg/calc.py"])
+        self.assertEqual(data["summary"]["killed"], 1)
+
     def test_weak_theater_tests_let_mutants_survive_and_report_exact_lines(self) -> None:
         self._write_sample_repo(strong_tests=False)
         before_snap = _snapshot_tree(self.root)

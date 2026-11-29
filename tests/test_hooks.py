@@ -288,6 +288,40 @@ class RunDiffGateHookTests(unittest.TestCase):
         proc_test_ok = self._run_hook("--allow-test-edit")
         self.assertEqual(proc_test_ok.returncode, 0, msg=proc_test_ok.stderr)
 
+    def test_forced_git_color_preserves_stop_and_review_findings(self) -> None:
+        _git(self.repo, "config", "color.ui", "always")
+        session = json.dumps({"session_id": "color", "cwd": str(self.repo)})
+        start = self._run_hook("--session-start", stdin_text=session)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        (self.repo / "src/new.py").write_text(
+            "def parse(value):\n    try:\n        return int(value)\n    except Exception:\n        pass\n"
+        )
+        (self.repo / "tests/test_app.py").write_text(
+            "import unittest\n\n@unittest.skip('later')\ndef test_add():\n    assert 1 + 1 == 2\n"
+        )
+        expected_codes = {"DIFF-SILENT-CATCH", "DIFF-TEST-SKIP"}
+        for state in ("working tree", "committed"):
+            base = []
+            if state == "committed":
+                _git(self.repo, "add", ".")
+                _git(self.repo, "commit", "-qm", "change parser and tests")
+                base = ["--base", "HEAD^"]
+            with self.subTest(state=state, command="Stop"):
+                stop = self._run_hook(
+                    "--require-session", "--allow-test-edit", "--no-budget", stdin_text=session,
+                )
+                self.assertEqual(stop.returncode, 2, stop.stderr)
+                for code in expected_codes:
+                    self.assertIn(code, stop.stderr)
+            with self.subTest(state=state, command="review"):
+                review = subprocess.run(
+                    [sys.executable, "-B", "-m", "gates.cli", "review",
+                     "--repo-root", str(self.repo), "--json", *base],
+                    cwd=REPO_ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                )
+                self.assertEqual(review.returncode, 1, review.stdout + review.stderr)
+                self.assertLessEqual(expected_codes, _codes(json.loads(review.stdout)["errors"]))
+
     def test_installed_session_hooks_cover_commits_and_new_files(self) -> None:
         hook = _load_module("session_hook_tests", "gates/hooks/run_diff_gate_hook.py")
         for harness in ("claude", "codex", "antigravity"):

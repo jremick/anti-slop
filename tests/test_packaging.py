@@ -236,6 +236,7 @@ class PackagingMetadataTests(unittest.TestCase):
             git("add", ".")
             check_gate(working_tree_diff(root, staged_only=True))
             git("commit", "-qm", "Changes")
+            git("config", "color.ui", "always")
             result = _run_action(root, INPUT_ALLOW_TEST_EDIT="true")
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("DIFF-SILENT-CATCH", result.stderr)

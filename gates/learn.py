@@ -1003,11 +1003,11 @@ def check_learned_rules_in_diff(
     require_exists: bool = False,
 ) -> Dict[str, Any]:
     """Enforce all approved deterministic learned rules on added lines of a unified diff."""
+    parsed = _dc.parse_unified_diff(diff_text)
     active = load_active_deterministic_rules(store_path, require_exists=require_exists)
     if not active:
         return {"ok": True, "errors": [], "warnings": []}
 
-    parsed = _dc.parse_unified_diff(diff_text)
     root = Path(repo_root).resolve() if repo_root is not None else None
     findings: List[Dict[str, Any]] = []
 
@@ -2946,7 +2946,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(_format_mine_report(report))
             return 0
 
-    except LearnError as exc:
+    except (LearnError, _dc.PatchFormatError) as exc:
         if args.emit_json:
             print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
         else:

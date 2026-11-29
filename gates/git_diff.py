@@ -9,7 +9,7 @@ import sys
 
 
 # Source remains reviewable even when the repository labels it binary.
-PATCH_OPTIONS = ("--text", "--no-ext-diff", "--no-textconv", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/")
+PATCH_OPTIONS = ("--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 def git_output(root: Path, *args: str, input_bytes: bytes | None = None) -> bytes:
@@ -77,7 +77,14 @@ def readable_patch(root: Path, patch: bytes) -> str:
         index = re.search(rb"(?m)^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: |$)", header)
         if paths and index and all(_asset_side(root, name, oid) for name, oid in zip(paths.groups(), index.groups())):
             blocks[i] = header + b"\nBinary asset content omitted.\n"
-    return b"".join(blocks).decode(errors="replace")
+    data = b"".join(blocks)
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        # Inspect raw control bytes before replacing invalid UTF-8 for display.
+        from gates.diff_check import validate_patch_text
+        validate_patch_text(data.decode(errors="surrogateescape"))
+        return data.decode(errors="replace")
 
 
 def read_patch(root: Path, source: str) -> str:

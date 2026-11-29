@@ -1,5 +1,7 @@
 # Evidence ledger
 
+> **29 November 2026 — Superseded EV1/EV2 claims.** The repair arm received extra turns, and its grader reused the repair gate’s checks. The experiments cannot isolate a causal effect of gating. The original EV1 and EV2 figures below use the archived scorer. For the release-candidate regrade and independent endpoint, see [What the benchmarks measured](../README.md#what-the-benchmarks-measured).
+
 This ledger supports the [model profiles](models.md) and [operations & routing guide](operations-and-routing.md), recording where to recheck each claim. IDs remain stable when wording or URLs are corrected. Do not reuse an ID for a different source.
 
 **Last checked:** 27 November 2026 for external sources (`REF-*`, `OAI-*`, `ANT-*`, `GOO-*`, `EXT-01`–`EXT-15`, live-verified via the official arXiv Atom API, Crossref/OpenAlex DOI metadata, and HTTP checks) and clean `v0.7.0`/`v0.8.0` public datasets (`LOCAL-06`–`LOCAL-09`); 26 November 2026 for archived pre-public internal diagnostics (`LOCAL-01`–`LOCAL-04`) and the clean `v0.6.0` public benchmark (`LOCAL-05`). Live documentation and leaderboards were not archived or content-hash pinned. A future check may find changed content; record material changes in version control before relying on them.
