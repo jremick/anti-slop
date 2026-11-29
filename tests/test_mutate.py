@@ -374,12 +374,13 @@ class MutateIntegrationCliTests(unittest.TestCase):
                 self.assertIsNone(result["summary"]["kill_rate"])
                 self.assertNotIn("were killed", mutate.format_mutation_report(result))
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
-    def test_timeout_stops_descendant_test_workers(self) -> None:
+    def test_timeout_stops_test_worker_and_posix_descendants(self) -> None:
         child = ("import time; from pathlib import Path; Path('ready').touch(); "
                  "time.sleep(0.9); Path('late').touch()")
-        launcher = ("import subprocess, sys, time; "
-                    f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(5)")
+        launcher = child
+        if os.name == "posix":
+            launcher = ("import subprocess, sys, time; "
+                        f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(5)")
         status, _ = mutate.run_mutant_command([sys.executable, "-c", launcher],
                                               self.root, dict(os.environ), timeout_s=0.5)
         self.assertEqual(status, "timeout")
@@ -457,16 +458,16 @@ class MutateIntegrationCliTests(unittest.TestCase):
                 mutate.run_diff_mutation(self.root, {"sample.py": None}, test_cmd=[sys.executable, "-c", probe])
             self.assertEqual(external.read_text(), "untouched")
 
-    @unittest.skipUnless(shutil.which("node"), "requires Node for syntax validation")
     def test_invalid_js_and_typescript_mutants_are_excluded_before_test_execution(self) -> None:
         targets = ["source.js"]
+        expected_outcome = "invalid" if shutil.which("node") else "runtime_errors"
         if _node_supports_native_ts():
             targets.append("source.ts")
         for name in targets:
             with self.subTest(name=name):
                 (self.root / name).write_text("function* run(other) {\n  yield * other();\n}\n")
                 result = mutate.run_diff_mutation(self.root, {name: {2}}, test_cmd=[sys.executable, "-V"])
-                self.assertEqual(result["summary"]["invalid"], 1)
+                self.assertEqual(result["summary"][expected_outcome], 1)
                 self.assertEqual(result["summary"]["scored"], 0)
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["summary"]["survived"], 0)
