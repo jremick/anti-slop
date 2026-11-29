@@ -305,7 +305,8 @@ class RunDiffGateHookTests(unittest.TestCase):
                     handler = item.get("hooks", [item])[0]
                     payload = ({"conversationId": session, "workspacePaths": [temp]}
                                if harness == "antigravity" else {"session_id": session, "cwd": temp, "hook_event_name": event})
-                    return subprocess.run(shlex.split(handler["command"]), input=json.dumps(payload),
+                    # The adapter installs a shell command with a fail-closed exit fallback.
+                    return subprocess.run(handler["command"], shell=True, input=json.dumps(payload),
                                           capture_output=True, text=True, cwd=root)
                 stop = "Stop"
                 self.assertEqual(invoke("SessionStart").returncode, 0)
