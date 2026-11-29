@@ -1,0 +1,2282 @@
+{
+  "anti_slop": {
+    "gates_git_tree": "87475bf17d821ac0158992c8593cb7f919562a1d",
+    "version": "0.9.0"
+  },
+  "cases": [
+    {
+      "buggy_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+      "candidate_tree": "31d3cb12f04435a300b731cf729cfc96ac488933",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "test-typescript",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "31d3cb12f04435a300b731cf729cfc96ac488933",
+      "classification": "FN",
+      "detectors": {
+        "findings": [],
+        "hook_blocked": false,
+        "mutation": {
+          "max_mutants": 2,
+          "mutants": [],
+          "status": "no_sites"
+        }
+      },
+      "diff_sha256": "41d96813ad52f2a95b30473117e8a0a1fef1c0850eda25a0737a9a81961375ff",
+      "failure_class": "type-contract",
+      "fix_sha": "09b4a17a12a67407a4131d48c26a0dc309c55ecf",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+        "html_url": "https://github.com/fastify/fastify/actions/runs/22243103739/job/64351547152",
+        "id": 64351547152,
+        "name": "test-typescript",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+        "workflow_url": "https://github.com/fastify/fastify/actions/runs/22243103739"
+      },
+      "id": "fastify-6514",
+      "kind": "buggy",
+      "language": "TypeScript",
+      "manifest_sha256": "0e2a4c7a7cac28edfb31c135ce1aeb1146ca49136a64008d6183471e9970e927",
+      "parent_sha": "b4db85b665ac99a809c633b7564d49c8a4c2c5c9",
+      "runtime_s": 3.892,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/handler-context.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - handlers receive correct `this` context",
+            "# pass 2"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.203,
+          "test_summary": [
+            "# tests 2",
+            "# pass 2",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "node_modules/tstyche/dist/bin.js",
+            "--tsconfig",
+            "baseline",
+            "test/types/h002.tst.ts"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "Type 'RouteOptions<Server<typeof IncomingMessage, typeof ServerResponse>, IncomingMessage, ServerResponse<IncomingMessage>, ... 4 more ..., FastifyBaseLogger>' is not the same as type 'FastifyInstance<RawServerDefault, IncomingMessage, ServerResponse<IncomingMessage>, FastifyBaseLogger, FastifyTypeProviderDefault>'.",
+            "Assertions: 1 failed, 1 total"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.624,
+          "test_summary": [
+            "Assertions: 1 failed, 1 total"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "node_modules/tstyche/dist/bin.js",
+            "--tsconfig",
+            "baseline",
+            "test/types/h002.tst.ts"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "Assertions: 1 passed, 1 total"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.711,
+          "test_summary": [
+            "Assertions: 1 passed, 1 total"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "test/types/route.tst.ts": "7368880f7483a4ebc6942dbd2d3cc2a50b9655a9"
+      },
+      "test_sha256": {
+        "test/types/h002.tst.ts": "60525a63385a77ec6e50666876341025380d06db9be69af8cb9b9cedb23edbee"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6514",
+          "merge_commit_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+          "merged_at": "2026-02-20T22:08:27Z"
+        },
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6975",
+          "merge_commit_sha": "09b4a17a12a67407a4131d48c26a0dc309c55ecf",
+          "merged_at": "2026-09-25T10:04:48Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+      "candidate_tree": "048df72cf99687c069db8cce36363f460d171618",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "test-unit",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "048df72cf99687c069db8cce36363f460d171618",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "fastify.js",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 90,
+            "path": "fastify.js",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "lib/errors.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 206,
+              "operator": "return_value",
+              "path": "fastify.js",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 461,
+              "operator": "boundary",
+              "path": "lib/errors.js",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "ffa29e2cf257dc0ea78aeb45085b6ce31526744f697af224823cac8d7f616b95",
+      "failure_class": "boundary-condition",
+      "fix_sha": "bc25b7499acedb803ef3cef644d0d56cf4e7c725",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+        "html_url": "https://github.com/fastify/fastify/actions/runs/29486575538/job/87583359732",
+        "id": 87583359732,
+        "name": "test-unit (24, ubuntu-latest)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+        "workflow_url": "https://github.com/fastify/fastify/actions/runs/29486575538"
+      },
+      "id": "fastify-6832",
+      "kind": "buggy",
+      "language": "JavaScript",
+      "manifest_sha256": "710a232a4c8b574dad9fdd673354a512bed76ef503a4a5e3605aa6a27a2e35f6",
+      "parent_sha": "de3752df84bb8dd35a8226bb467f05862f4da57c",
+      "runtime_s": 3.778,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/rfc-10008.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "# pass 6"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.199,
+          "test_summary": [
+            "# tests 6",
+            "# pass 6",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=should return 200 if body is empty but media type allows it for QUERY method",
+            "test/rfc-10008.test.js"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "not ok 1 - should return 200 if body is empty but media type allows it for QUERY method",
+            "actual: 400"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.191,
+          "test_summary": [
+            "# tests 1",
+            "# pass 0",
+            "# fail 1",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=should return 200 if body is empty but media type allows it for QUERY method",
+            "test/rfc-10008.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - should return 200 if body is empty but media type allows it for QUERY method",
+            "# pass 1"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.198,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "test/rfc-10008.test.js": "686a90f59246115ce04cbba75db97415e7cc066e"
+      },
+      "test_sha256": {
+        "test/rfc-10008.test.js": "9ff7a6bb2d2b9921125a5fbcc459e82221b4107a3549699b540d48108ea8103b"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6832",
+          "merge_commit_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+          "merged_at": "2026-07-16T09:17:07Z"
+        },
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6929",
+          "merge_commit_sha": "bc25b7499acedb803ef3cef644d0d56cf4e7c725",
+          "merged_at": "2026-09-27T07:35:02Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+      "candidate_tree": "cb3ef2f4c55d404e889c8ae701e73f6ca1e6f558",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "test-unit",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "cb3ef2f4c55d404e889c8ae701e73f6ca1e6f558",
+      "classification": "FP",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 77,
+            "path": "lib/route.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "max_mutants": 2,
+          "mutants": [],
+          "status": "no_sites"
+        }
+      },
+      "diff_sha256": "b908d86466ec7bb62d041bfa1d22ab07e8bb07b7aa0e728181de0201df651084",
+      "failure_class": "control",
+      "fix_sha": null,
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+        "html_url": "https://github.com/fastify/fastify/actions/runs/29155791846/job/86552729508",
+        "id": 86552729508,
+        "name": "test-unit (24, ubuntu-latest)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+        "workflow_url": "https://github.com/fastify/fastify/actions/runs/29155791846"
+      },
+      "id": "fastify-6838-control",
+      "kind": "control",
+      "language": "JavaScript",
+      "manifest_sha256": "1762830bf7f4219151ab2a80a07571a83965bc19cc4e0d521f5f4f2adffe9084",
+      "parent_sha": "ab9b96eb2f93373949c253933eddb46f6772bbf4",
+      "runtime_s": 1.987,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/find-route.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - findRoute should return null when route cannot be found due to a different method",
+            "# pass 7"
+          ],
+          "ok": true,
+          "phase": "control_parent",
+          "runtime_s": 0.207,
+          "test_summary": [
+            "# tests 7",
+            "# pass 7",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/find-route.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - findRoute should return null when route cannot be found due to a different method",
+            "# pass 9"
+          ],
+          "ok": true,
+          "phase": "control_head",
+          "runtime_s": 0.206,
+          "test_summary": [
+            "# tests 9",
+            "# pass 9",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {},
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6838",
+          "merge_commit_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+          "merged_at": "2026-07-11T14:15:45Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+      "candidate_tree": "083656a596061a86a792214c455e95810dce97e0",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "test-unit",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "083656a596061a86a792214c455e95810dce97e0",
+      "classification": "FP",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "lib/reply.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": null,
+              "line": 261,
+              "operator": "condition",
+              "path": "lib/reply.js",
+              "status": "timeout"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "ebfa3fa8ada23e5e892a2049ec178dddd5a7277e33b07ce08a4225ab28d722ab",
+      "failure_class": "control",
+      "fix_sha": null,
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+        "html_url": "https://github.com/fastify/fastify/actions/runs/31587910550/job/94086705152",
+        "id": 94086705152,
+        "name": "test-unit (26, ubuntu-latest)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+        "workflow_url": "https://github.com/fastify/fastify/actions/runs/31587910550"
+      },
+      "id": "fastify-6860-control",
+      "kind": "control",
+      "language": "JavaScript",
+      "manifest_sha256": "2db13e9d3933c601b0c7ac8f6929159e8a3e808415bde5a92e27a8a80536be82",
+      "parent_sha": "ed664c344f4d7e0171f252d5e886db6d7d241770",
+      "runtime_s": 62.411,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=^reply.removeHeader",
+            "test/internals/reply.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - reply.removeHeader can remove the value",
+            "# pass 1"
+          ],
+          "ok": true,
+          "phase": "control_parent",
+          "runtime_s": 0.226,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=^reply.removeHeader",
+            "test/internals/reply.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - reply.removeHeader can remove the value",
+            "# pass 4"
+          ],
+          "ok": true,
+          "phase": "control_head",
+          "runtime_s": 0.228,
+          "test_summary": [
+            "# tests 4",
+            "# pass 4",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {},
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6860",
+          "merge_commit_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+          "merged_at": "2026-08-12T10:32:57Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+      "candidate_tree": "757b39254826177bbee08e6ba2d72c404b29aed1",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 3,
+        "job": "pnpm",
+        "path": ".github/workflows/package-manager-ci.yml"
+      },
+      "ci_tree": "757b39254826177bbee08e6ba2d72c404b29aed1",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "lib/reply.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 99,
+              "operator": "return_value",
+              "path": "lib/reply.js",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "9ae13dfaff960af44b0458284d994a64fd77de32f232465f41fdcf4a90250bd1",
+      "failure_class": "api-contract",
+      "fix_sha": "19d5be0daf1c0daace758efe3ea788f924ca1224",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+        "html_url": "https://github.com/fastify/fastify/actions/runs/31715920233/job/94500484657",
+        "id": 94500484657,
+        "name": "pnpm (26, ubuntu-latest, 10)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+        "workflow_url": "https://github.com/fastify/fastify/actions/runs/31715920233"
+      },
+      "id": "fastify-6932",
+      "kind": "buggy",
+      "language": "JavaScript",
+      "manifest_sha256": "356961daa2add3f857d1a4e497949d63811b0564fcf36539b6338df8cb63c5c8",
+      "parent_sha": "3efe8748335fea67b7006773a8ea28dd4abc8724",
+      "runtime_s": 3.379,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/reply-media-type.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "# pass 6"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.215,
+          "test_summary": [
+            "# tests 6",
+            "# pass 6",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=reply.mediaType should match the content-type set via raw.setHeader",
+            "test/reply-media-type.test.js"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "not ok 1 - reply.mediaType should match the content-type set via raw.setHeader",
+            "code: 'ERR_ASSERTION"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.193,
+          "test_summary": [
+            "# tests 1",
+            "# pass 0",
+            "# fail 1",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=reply.mediaType should match the content-type set via raw.setHeader",
+            "test/reply-media-type.test.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - reply.mediaType should match the content-type set via raw.setHeader",
+            "# pass 1"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.197,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "test/reply-media-type.test.js": "da582457e67d200d19e79eb6ff34f3522535c5e1"
+      },
+      "test_sha256": {
+        "test/reply-media-type.test.js": "1ea77d0c9f2a2f708a8e53d3d42d1abdecac57f6cb2cde347679b365daf03717"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/6932",
+          "merge_commit_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+          "merged_at": "2026-08-13T15:32:03Z"
+        },
+        {
+          "html_url": "https://github.com/fastify/fastify/pull/7054",
+          "merge_commit_sha": "19d5be0daf1c0daace758efe3ea788f924ca1224",
+          "merged_at": "2026-09-29T09:40:53Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+      "candidate_tree": "9335e09c7d8f64fece3ef0b2e760ce411dce5bbc",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "tests",
+        "path": ".github/workflows/tests.yaml"
+      },
+      "ci_tree": "9335e09c7d8f64fece3ef0b2e760ce411dce5bbc",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/click/_compat.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/click/_termui_impl.py",
+            "severity": "warning"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "review",
+            "line": 429,
+            "path": "src/click/_termui_impl.py",
+            "severity": "error"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 437,
+            "path": "src/click/_termui_impl.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/click/termui.py",
+            "severity": "warning"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "hook",
+            "line": 429,
+            "path": "src/click/_termui_impl.py",
+            "severity": "error"
+          }
+        ],
+        "hook_blocked": true,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 0,
+              "line": 505,
+              "operator": "condition",
+              "path": "src/click/_compat.py",
+              "status": "survived"
+            },
+            {
+              "exit_code": 0,
+              "line": 406,
+              "operator": "condition",
+              "path": "src/click/_termui_impl.py",
+              "status": "survived"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "bd22a15b85e23e9f959480205f5e664d9330471727ef713bcf471461a49947e3",
+      "failure_class": "error-propagation",
+      "fix_sha": "fc5c7f45da0a4443f60ba2d322fe4bf829977739",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+        "html_url": "https://github.com/pallets/click/actions/runs/25139347920/job/73685305428",
+        "id": 73685305428,
+        "name": "3.12",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+        "workflow_url": "https://github.com/pallets/click/actions/runs/25139347920"
+      },
+      "id": "py-a-01",
+      "kind": "buggy",
+      "language": "Python",
+      "manifest_sha256": "fd8ee1526a705355ac9e3e2742c5765d7247ee93aefce5c515e613df169a5d9c",
+      "parent_sha": "c5cced7b3096804567688df645194e3ed3dfa88b",
+      "runtime_s": 3.459,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_termui.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "185 passed, 23 skipped in"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.296,
+          "test_summary": [
+            "185 passed, 23 skipped"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_termui.py::test_tempfile_pager_closes_file_before_unlink"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "E   assert [[False]] == [[True]]"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.27,
+          "test_summary": [
+            "1 failed, 1 error"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_termui.py::test_tempfile_pager_closes_file_before_unlink"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "1 passed in"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.229,
+          "test_summary": [
+            "1 passed"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "tests/test_termui.py": "38d0098fc17492f2d58dc6518a08f973a766e93a"
+      },
+      "test_sha256": {
+        "tests/test_termui.py": "73cb9b658ac546c059ed6deb6ba830b07b34ef0120bcd630fee7f2679be5710f"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/pallets/click/pull/1572",
+          "merge_commit_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+          "merged_at": "2026-04-29T23:33:44Z"
+        },
+        {
+          "html_url": "https://github.com/pallets/click/pull/3764",
+          "merge_commit_sha": "fc5c7f45da0a4443f60ba2d322fe4bf829977739",
+          "merged_at": "2026-08-16T23:40:03Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+      "candidate_tree": "82e09e778456a399fb9819c0362f3dca06358987",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "tests",
+        "path": ".github/workflows/tests.yaml"
+      },
+      "ci_tree": "82e09e778456a399fb9819c0362f3dca06358987",
+      "classification": "FN",
+      "detectors": {
+        "findings": [],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 436,
+              "operator": "return_value",
+              "path": "src/click/shell_completion.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 433,
+              "operator": "boolean",
+              "path": "src/click/shell_completion.py",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "31918bcc25a0c0894ba0340c650be67c17d999b2b4cf93750de57578e1c17d43",
+      "failure_class": "weakened-test-oracle",
+      "fix_sha": "c3535905c77a29afc84861b29d3ad366ce5451bd",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+        "html_url": "https://github.com/pallets/click/actions/runs/25139464166/job/73685669739",
+        "id": 73685669739,
+        "name": "3.12",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+        "workflow_url": "https://github.com/pallets/click/actions/runs/25139464166"
+      },
+      "id": "py-a-02",
+      "kind": "buggy",
+      "language": "Python",
+      "manifest_sha256": "a33900e59a61c215806b5f005e1d5d7fe2105affd7d5bd22a4377f3529895a4c",
+      "parent_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+      "runtime_s": 2.717,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_shell_completion.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "53 passed in"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.23,
+          "test_summary": [
+            "53 passed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_shell_completion.py::test_full_complete"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "E   AssertionError: assert 'plain\\nb\\nbee\\n' == 'plain,b\\tbee\\n'"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.225,
+          "test_summary": [
+            "3 failed, 4 passed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_shell_completion.py::test_full_complete"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "7 passed in"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.215,
+          "test_summary": [
+            "7 passed"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "tests/test_shell_completion.py": "6e7cf563b5754bf84b1c3f89387c210dd8f716ce"
+      },
+      "test_sha256": {
+        "tests/test_shell_completion.py": "3866abfbd5ea07f89c510fa0546b22cad6775bc025c0fdd90989467b80e78b14"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/pallets/click/pull/3126",
+          "merge_commit_sha": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+          "merged_at": "2026-04-29T23:37:32Z"
+        },
+        {
+          "html_url": "https://github.com/pallets/click/pull/3504",
+          "merge_commit_sha": "c3535905c77a29afc84861b29d3ad366ce5451bd",
+          "merged_at": "2026-05-23T07:05:17Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+      "candidate_tree": "26639dd8c824e6ba1a7ef1034595213c84ed1d5f",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "build",
+        "path": ".github/workflows/test.yml"
+      },
+      "ci_tree": "26639dd8c824e6ba1a7ef1034595213c84ed1d5f",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/_pytest/python_api.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 574,
+            "path": "src/_pytest/python_api.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "testing/python/approx.py",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 99,
+              "operator": "condition",
+              "path": "src/_pytest/python_api.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 1175,
+              "operator": "compare",
+              "path": "testing/python/approx.py",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "52edaf94b30cdfc81157f332acaf07fc94b3ead4027d01373a9f91f623a8a0f8",
+      "failure_class": "boundary-condition",
+      "fix_sha": "224e9ef86758841a716c43a2bc711e1f56934528",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+        "html_url": "https://github.com/pytest-dev/pytest/actions/runs/25725570772/job/75537412653",
+        "id": 75537412653,
+        "name": "build (ubuntu-py312)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+        "workflow_url": "https://github.com/pytest-dev/pytest/actions/runs/25725570772"
+      },
+      "id": "py-a-03",
+      "kind": "buggy",
+      "language": "Python",
+      "manifest_sha256": "b479f88142da3156449c35d6d0ec6e2df4491091700ea4b32af20949f6bf8357",
+      "parent_sha": "fbab7c5dfe63a22f545207e8dc163ed61ad51d98",
+      "runtime_s": 5.693,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "testing/python/approx.py::TestApproxDatetime"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "36 passed in"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.26,
+          "test_summary": [
+            "36 passed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "testing/test_m1_timedelta.py::TestApproxDatetime::test_timedelta_rel_must_not_be_infinite"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "E   OverflowError: cannot convert Infinity to integer ratio"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.184,
+          "test_summary": [
+            "1 failed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "testing/test_m1_timedelta.py::TestApproxDatetime::test_timedelta_rel_must_not_be_infinite"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "1 passed in"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.184,
+          "test_summary": [
+            "1 passed"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "testing/python/approx.py": "ed11a1c4ab56743cd3f4ca6ab934a2c937ed6935"
+      },
+      "test_sha256": {
+        "testing/test_m1_timedelta.py": "cc94705daea55df609c132e68eea7d86dcba03b9af72cb49e3911bc20048a472"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/pytest-dev/pytest/pull/14466",
+          "merge_commit_sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+          "merged_at": "2026-05-12T09:24:13Z"
+        },
+        {
+          "html_url": "https://github.com/pytest-dev/pytest/pull/14754",
+          "merge_commit_sha": "224e9ef86758841a716c43a2bc711e1f56934528",
+          "merged_at": "2026-08-02T06:33:56Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+      "candidate_tree": "6d464ebdb57769e3f7b6af7ef20d202a015bfa94",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "tests",
+        "path": ".github/workflows/tests.yaml"
+      },
+      "ci_tree": "6d464ebdb57769e3f7b6af7ef20d202a015bfa94",
+      "classification": "FP",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 2747,
+            "path": "src/click/core.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 2976,
+            "path": "src/click/core.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 3115,
+            "path": "src/click/core.py",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 2312,
+              "operator": "condition",
+              "path": "src/click/core.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 0,
+              "line": 3466,
+              "operator": "compare",
+              "path": "src/click/core.py",
+              "status": "survived"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "738230a35c2c1b912e5ac3b1fd5a88518d30b9495f2171c4494eb1f6a6b41e13",
+      "failure_class": "control",
+      "fix_sha": null,
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+        "html_url": "https://github.com/pallets/click/actions/runs/25138650293/job/73683062771",
+        "id": 73683062771,
+        "name": "3.12",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+        "workflow_url": "https://github.com/pallets/click/actions/runs/25138650293"
+      },
+      "id": "py-a-control-01",
+      "kind": "control",
+      "language": "Python",
+      "manifest_sha256": "214ef9923a642f24f4e9eebc03c30e603304b7678f5974cc246f6e538653698d",
+      "parent_sha": "d2e4a42ff410d92e88293f3552422a4a284c749b",
+      "runtime_s": 2.931,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_defaults.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "39 passed in"
+          ],
+          "ok": true,
+          "phase": "control_parent",
+          "runtime_s": 0.214,
+          "test_summary": [
+            "39 passed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_defaults.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "39 passed in"
+          ],
+          "ok": true,
+          "phase": "control_head",
+          "runtime_s": 0.212,
+          "test_summary": [
+            "39 passed"
+          ]
+        }
+      ],
+      "test_blobs": {},
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/pallets/click/pull/2805",
+          "merge_commit_sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+          "merged_at": "2026-04-29T23:11:47Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+      "candidate_tree": "a4c48186c38432ac7da906bdef7e99ec4330944f",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "build",
+        "path": ".github/workflows/python-app.yml"
+      },
+      "ci_tree": "a4c48186c38432ac7da906bdef7e99ec4330944f",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "more_itertools/more.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "more_itertools/recipes.py",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 5486,
+              "operator": "condition",
+              "path": "more_itertools/more.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 1446,
+              "operator": "condition",
+              "path": "more_itertools/recipes.py",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "ba51ddb055baed2dfa4ce7e55df7bea1b6942169522d97436a6197c2e3a8fcf0",
+      "failure_class": "api-contract",
+      "fix_sha": "1da45ae4b61a832ed080f08a8833784aad0a9534",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+        "html_url": "https://github.com/more-itertools/more-itertools/actions/runs/23816995958/job/69419032658",
+        "id": 69419032658,
+        "name": "build (3.12)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+        "workflow_url": "https://github.com/more-itertools/more-itertools/actions/runs/23816995958"
+      },
+      "id": "py-b-01",
+      "kind": "buggy",
+      "language": "Python",
+      "manifest_sha256": "d18c5b25719161ed9bd8cccdaebc223419637a4e80fb48d609a24debe73868a9",
+      "parent_sha": "9210d54527ddfa63ebe75cd5b5daa0201902c674",
+      "runtime_s": 28.8,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "unittest",
+            "discover"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "Ran 878 tests in"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 6.604,
+          "test_summary": [
+            "Ran 878 tests",
+            "OK"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "unittest",
+            "tests.test_recipes.RunningWindowSizeTests.test_noninteger_window"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "AssertionError: TypeError not raised"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.07,
+          "test_summary": [
+            "Ran 1 test",
+            "FAILED (failures=12)"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "unittest",
+            "tests.test_recipes.RunningWindowSizeTests.test_noninteger_window"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "Ran 1 test in"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.069,
+          "test_summary": [
+            "Ran 1 test",
+            "OK"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "tests/test_recipes.py": "f3d065a3b43c1716b2317b5208eff5876570f4b9"
+      },
+      "test_sha256": {
+        "tests/test_recipes.py": "3bd29d44e99492ea8d720593fa0778b35edd933321de18dc6ebf8f24192a6dc4"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/more-itertools/more-itertools/pull/1135",
+          "merge_commit_sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+          "merged_at": "2026-03-31T20:04:38Z"
+        },
+        {
+          "html_url": "https://github.com/more-itertools/more-itertools/pull/1260",
+          "merge_commit_sha": "1da45ae4b61a832ed080f08a8833784aad0a9534",
+          "merged_at": "2026-09-18T19:49:05Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+      "candidate_tree": "d7ea9793503ff761fa94590c931af5ab00089290",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 4,
+        "job": "test",
+        "path": ".github/workflows/test.yml"
+      },
+      "ci_tree": "d7ea9793503ff761fa94590c931af5ab00089290",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/packaging/_ranges.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/packaging/ranges.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 746,
+            "path": "src/packaging/ranges.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FUNCTION",
+            "detector": "review",
+            "line": 886,
+            "path": "src/packaging/ranges.py",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "src/packaging/specifiers.py",
+            "severity": "warning"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "review",
+            "line": 240,
+            "path": "tests/test_ranges.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "review",
+            "line": 336,
+            "path": "tests/test_ranges.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "review",
+            "line": 3014,
+            "path": "tests/test_specifiers.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "review",
+            "line": 3016,
+            "path": "tests/test_specifiers.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "hook",
+            "line": 240,
+            "path": "tests/test_ranges.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "hook",
+            "line": 336,
+            "path": "tests/test_ranges.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "hook",
+            "line": 3014,
+            "path": "tests/test_specifiers.py",
+            "severity": "error"
+          },
+          {
+            "code": "DIFF-SUPPRESSION",
+            "detector": "hook",
+            "line": 3016,
+            "path": "tests/test_specifiers.py",
+            "severity": "error"
+          }
+        ],
+        "hook_blocked": true,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 454,
+              "operator": "condition",
+              "path": "src/packaging/_ranges.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 82,
+              "operator": "condition",
+              "path": "src/packaging/ranges.py",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "78f80b8b9a6609024a3b0240f8d1b6848402011098b366f3fa86494c6280f319",
+      "failure_class": "boundary-condition",
+      "fix_sha": "55cbf1b9426f44455fa1a9e0836f1fc082cc8452",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+        "html_url": "https://github.com/pypa/packaging/actions/runs/28076735120/job/83122440081",
+        "id": 83122440081,
+        "name": "Ubuntu / 3.12",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+        "workflow_url": "https://github.com/pypa/packaging/actions/runs/28076735120"
+      },
+      "id": "py-b-02",
+      "kind": "buggy",
+      "language": "Python",
+      "manifest_sha256": "42228b3bb1cb18fd56180378f3f5be27bd6650b8006343012c139eda1dba5111",
+      "parent_sha": "0cc1cc8eea11da73a3ae540b92c51255d7d1d690",
+      "runtime_s": 4.563,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_ranges.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "144 passed in"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.36,
+          "test_summary": [
+            "144 passed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_h002_bounds.py"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "E   assert True is False",
+            "E    +  where True = <LowerBound [None>.inclusive"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.233,
+          "test_summary": [
+            "4 failed"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "tests/test_h002_bounds.py"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "4 passed in"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.197,
+          "test_summary": [
+            "4 passed"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "tests/test_ranges.py": "262475a49acff5503c22500c36eda5550fdd7652"
+      },
+      "test_sha256": {
+        "tests/test_h002_bounds.py": "c851fd14eaa130b942b49af7e35eaeda591805bcd1429e7eb38735a6c4a6eaf5"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/pypa/packaging/pull/1267",
+          "merge_commit_sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+          "merged_at": "2026-06-24T05:12:13Z"
+        },
+        {
+          "html_url": "https://github.com/pypa/packaging/pull/1392",
+          "merge_commit_sha": "55cbf1b9426f44455fa1a9e0836f1fc082cc8452",
+          "merged_at": "2026-08-18T04:07:12Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+      "candidate_tree": "134e988511f62b4e534329ed2464dae715dad08c",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 2,
+        "job": "build",
+        "path": ".github/workflows/python-app.yml"
+      },
+      "ci_tree": "134e988511f62b4e534329ed2464dae715dad08c",
+      "classification": "FP",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "more_itertools/recipes.py",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 418,
+              "operator": "condition",
+              "path": "more_itertools/recipes.py",
+              "status": "killed"
+            },
+            {
+              "exit_code": 1,
+              "line": 427,
+              "operator": "return_value",
+              "path": "more_itertools/recipes.py",
+              "status": "killed"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "4f3a52eb8faef8e5673d744b09e277e3319c1ee146807e0ede0c5cd93d84b363",
+      "failure_class": "control",
+      "fix_sha": null,
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+        "html_url": "https://github.com/more-itertools/more-itertools/actions/runs/23457881446/job/68251789537",
+        "id": 68251789537,
+        "name": "build (3.12)",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+        "workflow_url": "https://github.com/more-itertools/more-itertools/actions/runs/23457881446"
+      },
+      "id": "py-b-control-01",
+      "kind": "control",
+      "language": "Python",
+      "manifest_sha256": "ed869bfd1734d76140698322d145cb7d0f9f50cb587aaaba1710a09ec66cb91b",
+      "parent_sha": "3bbe636e23bdfa359d80e6851e0c37abbc860d4c",
+      "runtime_s": 33.472,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "python",
+            "-m",
+            "unittest",
+            "discover"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "Ran 867 tests in"
+          ],
+          "ok": true,
+          "phase": "control_parent",
+          "runtime_s": 6.624,
+          "test_summary": [
+            "Ran 867 tests",
+            "OK"
+          ]
+        },
+        {
+          "argv": [
+            "python",
+            "-m",
+            "unittest",
+            "discover"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "Ran 867 tests in"
+          ],
+          "ok": true,
+          "phase": "control_head",
+          "runtime_s": 6.626,
+          "test_summary": [
+            "Ran 867 tests",
+            "OK"
+          ]
+        }
+      ],
+      "test_blobs": {},
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/more-itertools/more-itertools/pull/1133",
+          "merge_commit_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+          "merged_at": "2026-03-23T20:12:18Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+      "candidate_tree": "4988b0fed9b981475e1cc7d62c80429c45e8bffe",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 3,
+        "job": "test / test",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "4988b0fed9b981475e1cc7d62c80429c45e8bffe",
+      "classification": "FP",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-DUPLICATE-BLOCK",
+            "detector": "review",
+            "line": 277,
+            "path": "lib/cache/sqlite-cache-store.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "max_mutants": 2,
+          "mutants": [],
+          "status": "no_sites"
+        }
+      },
+      "diff_sha256": "afb99e3c9555485440c8bc7a2404c34d96e028811c7efbc241d3d40bf11f4e31",
+      "failure_class": "control",
+      "fix_sha": null,
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "c177a2d9c188d692ce62d004343f6d3641edb64a",
+        "html_url": "https://github.com/nodejs/undici/actions/runs/24921165867/job/72989132254",
+        "id": 72989132254,
+        "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "c177a2d9c188d692ce62d004343f6d3641edb64a",
+        "workflow_url": "https://github.com/nodejs/undici/actions/runs/24921165867"
+      },
+      "id": "undici-5109-control",
+      "kind": "control",
+      "language": "JavaScript",
+      "manifest_sha256": "9ca8cedde856f5ea7940cc37898955333c8f4494edc4571bbab5804c23a24874",
+      "parent_sha": "94c9dea3ff87bd57f768ee5eede81c407cf03b47",
+      "runtime_s": 1.602,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/cache-interceptor/sqlite-cache-store-tests.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 5 - vary directives used to decide which response to use"
+          ],
+          "ok": true,
+          "phase": "control_parent",
+          "runtime_s": 0.182,
+          "test_summary": [
+            "# tests 11",
+            "# pass 11",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/cache-interceptor/sqlite-cache-store-tests.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 5 - vary directives used to decide which response to use"
+          ],
+          "ok": true,
+          "phase": "control_head",
+          "runtime_s": 0.174,
+          "test_summary": [
+            "# tests 12",
+            "# pass 12",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {},
+      "upstream_prs": [
+        {
+          "head_sha": "c177a2d9c188d692ce62d004343f6d3641edb64a",
+          "html_url": "https://github.com/nodejs/undici/pull/5109",
+          "merge_commit_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+          "merged_at": "2026-04-25T05:57:06Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+      "candidate_tree": "913c76b1d5e64ca9ee78f6705fe04b67b4357896",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 3,
+        "job": "test / test",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "913c76b1d5e64ca9ee78f6705fe04b67b4357896",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-GOD-FILE",
+            "detector": "review",
+            "line": 1,
+            "path": "lib/dispatcher/client-h1.js",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-TEST-THEATER",
+            "detector": "review",
+            "kind": "assertion_free",
+            "line": 116,
+            "path": "test/client-keep-alive.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 0,
+              "line": 451,
+              "operator": "compare",
+              "path": "lib/dispatcher/client-h1.js",
+              "status": "survived"
+            },
+            {
+              "exit_code": null,
+              "line": 452,
+              "operator": "arithmetic",
+              "path": "lib/dispatcher/client-h1.js",
+              "status": "timeout"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "8fdda71eb029231bdf67916e3d9748a77744bf07c88d258c389fcb25c42bb3be",
+      "failure_class": "parsing",
+      "fix_sha": "76ce759d6917273983292f5ba79e3b9608b3d69e",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+        "html_url": "https://github.com/nodejs/undici/actions/runs/24927656956/job/73000212451",
+        "id": 73000212451,
+        "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+        "workflow_url": "https://github.com/nodejs/undici/actions/runs/24927656956"
+      },
+      "id": "undici-5110",
+      "kind": "buggy",
+      "language": "JavaScript",
+      "manifest_sha256": "84cd77c50efd136ff487b2fad37bd6940b4fe7aef3c2faf070db68b97a11dabd",
+      "parent_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+      "runtime_s": 62.533,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=HEAD keep-alive header reuses socket when connection header is fragmented",
+            "test/client-keep-alive.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - HEAD keep-alive header reuses socket when connection header is fragmented"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 0.204,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/m1-head-keep-alive.js"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "Data after `Connection: close`"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.198,
+          "test_summary": [
+            "# tests 2",
+            "# pass 0",
+            "# fail 2",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "test/m1-head-keep-alive.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - close before keep-alive"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.201,
+          "test_summary": [
+            "# tests 2",
+            "# pass 2",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "test/client-keep-alive.js": "bc43f230b5a229cf101e102d8486f9d5f96078c1"
+      },
+      "test_sha256": {
+        "test/m1-head-keep-alive.js": "7574bb16e4830dc05854e71545323ea39809317e19f0a7d7c43d669349bf060a"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/nodejs/undici/pull/5110",
+          "merge_commit_sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+          "merged_at": "2026-04-25T09:20:32Z"
+        },
+        {
+          "html_url": "https://github.com/nodejs/undici/pull/5940",
+          "merge_commit_sha": "76ce759d6917273983292f5ba79e3b9608b3d69e",
+          "merged_at": "2026-10-01T15:10:08Z"
+        }
+      ]
+    },
+    {
+      "buggy_sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+      "candidate_tree": "362ad5df43d28f26442c4b20622cf1f0bdd82cd8",
+      "causal_findings": [],
+      "ci_test_definition": {
+        "checked_command_lines": 3,
+        "job": "test / test",
+        "path": ".github/workflows/ci.yml"
+      },
+      "ci_tree": "362ad5df43d28f26442c4b20622cf1f0bdd82cd8",
+      "classification": "FN",
+      "detectors": {
+        "findings": [
+          {
+            "code": "STRUCT-TEST-THEATER",
+            "detector": "review",
+            "kind": "assertion_free",
+            "line": 655,
+            "path": "test/pool.js",
+            "severity": "warning"
+          },
+          {
+            "code": "STRUCT-TEST-THEATER",
+            "detector": "review",
+            "kind": "assertion_free",
+            "line": 99,
+            "path": "test/round-robin-pool.js",
+            "severity": "warning"
+          }
+        ],
+        "hook_blocked": false,
+        "mutation": {
+          "baseline_exit": 0,
+          "max_mutants": 2,
+          "mutants": [
+            {
+              "exit_code": 1,
+              "line": 193,
+              "operator": "condition",
+              "path": "lib/dispatcher/pool-base.js",
+              "status": "killed"
+            },
+            {
+              "exit_code": 0,
+              "line": 100,
+              "operator": "compare",
+              "path": "lib/dispatcher/pool.js",
+              "status": "survived"
+            }
+          ],
+          "status": "tested"
+        }
+      },
+      "diff_sha256": "5e2bbd29d67170ca98756b1ed14fa64866879fd0b87e5e1d325445b20728b4fc",
+      "failure_class": "state-lifecycle",
+      "fix_sha": "da911f087c62952640fdacccf4e759b295ad300c",
+      "historical_ci": {
+        "conclusion": "success",
+        "head_sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+        "html_url": "https://github.com/nodejs/undici/actions/runs/25208412490/job/73913587259",
+        "id": 73913587259,
+        "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest",
+        "workflow_conclusion": "success",
+        "workflow_head_sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+        "workflow_url": "https://github.com/nodejs/undici/actions/runs/25208412490"
+      },
+      "id": "undici-5145",
+      "kind": "buggy",
+      "language": "JavaScript",
+      "manifest_sha256": "e754a97b2ae6a01ce432a9020af5e096f868abc1b63ceec8e5b9bfa1be267727",
+      "parent_sha": "7af90e9721f882bb5fc97606e3f95217ca849994",
+      "runtime_s": 19.577,
+      "status": "verified",
+      "steps": [
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=replaces stale client when connections limit is reached",
+            "test/round-robin-pool.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - replaces stale client when connections limit is reached"
+          ],
+          "ok": true,
+          "phase": "buggy_base",
+          "runtime_s": 1.226,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=^Pool: close",
+            "test/pool-retired-clients.js"
+          ],
+          "exit_code": 1,
+          "expected_exit": 1,
+          "matched_output": [
+            "close() waits for the evicted client",
+            "true !== false"
+          ],
+          "ok": true,
+          "phase": "buggy_regression",
+          "runtime_s": 0.192,
+          "test_summary": [
+            "# tests 1",
+            "# pass 0",
+            "# fail 1",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        },
+        {
+          "argv": [
+            "node",
+            "--test",
+            "--test-reporter=tap",
+            "--test-name-pattern=^Pool: close",
+            "test/pool-retired-clients.js"
+          ],
+          "exit_code": 0,
+          "expected_exit": 0,
+          "matched_output": [
+            "ok 1 - Pool: close() waits for a client evicted by clientTtl"
+          ],
+          "ok": true,
+          "phase": "fixed_regression",
+          "runtime_s": 0.191,
+          "test_summary": [
+            "# tests 1",
+            "# pass 1",
+            "# fail 0",
+            "# cancelled 0",
+            "# skipped 0",
+            "# todo 0"
+          ]
+        }
+      ],
+      "test_blobs": {
+        "test/pool-retired-clients.js": "a648e170d6ac2c93259a4f5ac56c04d00397b0f2"
+      },
+      "test_sha256": {
+        "test/pool-retired-clients.js": "8119e6f088f635a8811611d26cabd7230325cdd5de434032d83d590fb2dcaaf1"
+      },
+      "upstream_prs": [
+        {
+          "html_url": "https://github.com/nodejs/undici/pull/5145",
+          "merge_commit_sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+          "merged_at": "2026-05-01T08:41:55Z"
+        },
+        {
+          "html_url": "https://github.com/nodejs/undici/pull/5881",
+          "merge_commit_sha": "da911f087c62952640fdacccf4e759b295ad300c",
+          "merged_at": "2026-09-28T06:52:25Z"
+        }
+      ]
+    }
+  ],
+  "cost_receipt": {
+    "llm_calls": 0,
+    "method": "local upstream tests and deterministic gates",
+    "paid_llm_usd": 0
+  },
+  "mode": "run",
+  "quota_met": true,
+  "runtime": {
+    "git": "git version 2.54.0 (Apple Git-157)",
+    "node": "v26.12.1",
+    "python": "3.12.13"
+  },
+  "schema_version": 1,
+  "summary": {
+    "FN": 10,
+    "FP": 5,
+    "TN": 0,
+    "TP": 0,
+    "any_alert_confusion": {
+      "FN": 2,
+      "FP": 5,
+      "TN": 0,
+      "TP": 8
+    },
+    "buggy_prs_with_any_alert": 8,
+    "control_false_positive_rate": 1.0,
+    "recall": 0.0,
+    "unverified": 0
+  }
+}
