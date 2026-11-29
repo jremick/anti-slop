@@ -11,9 +11,11 @@ Freeze this protocol before running a detector. Use public MIT, BSD, ISC or Apac
 | Python A | pallets/click | 3 | 1 |
 | Python B | more-itertools/more-itertools, pypa/packaging | 2 | 1 |
 | JavaScript A | fastify/fastify, fastify/fast-json-stringify | 3 | 2 |
-| JavaScript B | tj/commander.js, yargs/yargs-parser, npm/node-semver | 2 | 1 |
+| JavaScript B | tj/commander.js, yargs/yargs-parser, npm/node-semver, nodejs/undici, prettier/prettier | 2 | 1 |
 
 Use the next repository after exhausting the frame or screening 30 candidate fixes in the preceding repository. Keep the first eligible, distinct introducing PRs. Trace the defective behavior to the introducing merged PR through upstream attribution, source history or a parent probe. Store its first parent and its landed commit. Exclude security fixes, duplicates, missing upstream tests, unavailable attribution or green CI evidence, and cases that require network-dependent tests, heavy images or a test command exceeding 60 seconds. Record unsuccessful attempts and quota shortfalls. Document any amendment before scoring, together with its effect on selection.
+
+The JavaScript B frame gained its last two fallback repositories during screening, before inspecting either fallback or running detectors. Missing retained CI on historical introductions prompted the extension. Apply the same ordering and admission checks.
 
 For each control, walk backwards from a selected introduction to the nearest earlier eligible, distinct production PR. Record skipped PRs, the starting point and the follow-up search horizon. Require an existing upstream behavioral test to pass on both parent and landed commit. Screen later fixes and reversions for the same behavior. A control is a bounded negative label, subject to revision if new upstream evidence appears.
 
