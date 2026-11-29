@@ -1,6 +1,13 @@
 # Changelog
 
-`VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `0.9.0`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
+`VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `1.0.0-rc.1`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
+
+## 1.0.0-rc.1 — 29 November 2026 (untagged release candidate)
+
+- Hooks use a session baseline for committed and untracked changes, protect rule and lock files, and allow the verifier and auditor to save their reports under the default policy. Unexpected hook errors block completion.
+- The Action reads policy from its base commit. Gate-generated diffs request text even for files marked `-diff`. Git base arguments are validated. The diff gate detects more focused tests and pytest collection changes.
+- Mutation scores now use runner-reported test failures, including exceptions from code under test. Timeouts and infrastructure failures are reported separately. The README compares the new EV1 and EV2 scores with the archived results and explains the effect of extra repair turns. [Benchmark results](README.md#what-the-benchmarks-measured)
+- Verification and audit reports use unkeyed SHA-256 checksums. Anyone with write access can recompute them. Rule approval records the supplied reviewer name. [Threat model](README.md#threat-model--known-bypasses)
 
 ## 0.9.0 — 28 November 2026 (Pre-v1)
 
@@ -13,7 +20,7 @@
 
 ## 0.8.0 — 27 November 2026 (Pre-v1)
 
-- **Tier-1 Live E2E & Real-Artifact Verifier (`gates/verify.py`, `anti-slop verify` / `anti-slop-verify`, [docs/verify-recipes.md](docs/verify-recipes.md)):** Added a zero-dependency live verification CLI supporting reusable `<repo>/.anti-slop/verify.json` recipes, one-shot ad-hoc checks (`--cmd`, `--start`, `--ready-url`/`--ready-port`/`--ready-stdout`, `--http-get`, `--expect-status`/`--expect-contains`/`--expect-json`, `--file`), `--init-example`, isolated POSIX process-group service startup and teardown (`SIGTERM` -> 2s grace -> `SIGKILL` inside `try/finally`), repo-relative SHA-256 checksums (`<repo>/.anti-slop/last-verify.json`) validated with `--check-receipt`, and plain-English / `--markdown` / `--json` output (`8` total console scripts in `pyproject.toml`).
+- **Tier-1 Live E2E & Real-Artifact Verifier (`gates/verify.py`, `anti-slop verify` / `anti-slop-verify`, [docs/verify-recipes.md](docs/verify-recipes.md)):** Added a zero-dependency live verification CLI supporting reusable `<repo>/.anti-slop/verify.json` recipes, one-shot ad-hoc checks (`--cmd`, `--start`, `--ready-url`/`--ready-port`/`--ready-stdout`, `--http-get`, `--expect-status`/`--expect-contains`/`--expect-json`, `--file`), `--init-example`, isolated POSIX process-group service startup and teardown (`SIGTERM` -> 2s grace -> `SIGKILL` inside `try/finally`), repo-relative SHA-256 tamper-evident receipts (`<repo>/.anti-slop/last-verify.json`) validated with `--check-receipt`, and plain-English / `--markdown` / `--json` output (`8` total console scripts in `pyproject.toml`).
 - **Architectural Compounding-Slop Detectors (`gates/architecture.py`):** Added three warning-first Layer B `ARCH-*` checks (`ARCH-CIRCULAR-IMPORT`, `ARCH-SINGLE-IMPL-WRAPPER`, `ARCH-BOUNDARY-SCATTER`) for Python and JS/TS, wired into `gates/structural.py`, `gates/diff_check.py --structural`/`--strict-structural`, and `gates/review.py` with plain-English catalog explanations (`11` Layer B checks total). Audited across 150 non-merge OSS commits (`urllib3`, `tomlkit`, `hono`: `0` FPs) and 316 OSS HEAD production files (`7/7` verbatim-verified true runtime circular imports in `hono` HEAD, `0` FPs) plus `anti-slop` self-scan (`0` hits).
 - **JS/TS Diff-Scoped Mutation Testing (`gates/mutate.py`) & Node 24 CI:** Extended zero-dependency diff-scoped mutation testing to JS/TS (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`) alongside Python with arid-line suppression, regex/comment masking, and default `node --test` execution; added Node 24 to `.github/workflows/validate.yml` alongside the Python 3.11-3.13 matrix.
 - **Live `n = 3` TypeScript Evolution (`EV2`, `LOCAL-09`) & Multi-File Comment Ablation (`CM2`, `LOCAL-08`):**

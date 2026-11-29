@@ -163,7 +163,8 @@ JS_TEST_START_RE = re.compile(r"\b(?:it|test)\s*\([^,]+,\s*(?:async\s*)?(?:\([^)
 JS_ASSERT_RE = re.compile(
     r"\b(?:expect(?:\.\w+)?\s*\(|expectTypeOf\s*(?:<|\()|assertType\s*(?:<|\()"
     r"|assert(?:[A-Z]\w*|_\w+|(?:\s*\.\s*\w+)+)?\s*(?:<|\()"
-    r"|t\s*\.\s*(?:strictEqual|equal|deepEqual|ok|rejects|throws)\s*\()"
+    r"|t\s*\.\s*(?:strictEqual|equal|deepEqual|deepStrictEqual|notStrictEqual|match|same"
+    r"|ok|notOk|fail|rejects|throws|doesNotThrow)\s*\()"
 )
 JS_TAUTOLOGY_RE = re.compile(
     r"\bexpect\s*\(\s*(true|false|\d+|'[^']*'|\"[^\"]*\"|[A-Za-z_$][\w$]*)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)"

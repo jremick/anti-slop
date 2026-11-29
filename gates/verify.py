@@ -1258,7 +1258,7 @@ def _parse_porcelain_z(raw_bytes: bytes, excluded: Set[str]) -> Tuple[List[str],
 def _git_diff_bytes(root: Path, git_head: Optional[str], pathspecs: Sequence[str]) -> bytes:
     if git_head is not None:
         proc = subprocess.run(
-            ["git", "diff", "HEAD", "--binary", *pathspecs],
+            ["git", "diff", "--binary", "--text", "--no-ext-diff", "--no-textconv", "HEAD", *pathspecs],
             cwd=str(root),
             capture_output=True,
             check=False,
@@ -1267,7 +1267,7 @@ def _git_diff_bytes(root: Path, git_head: Optional[str], pathspecs: Sequence[str
     chunks: List[bytes] = []
     for extra in (["--cached"], []):
         proc = subprocess.run(
-            ["git", "diff", *extra, "--binary", *pathspecs],
+            ["git", "diff", "--binary", "--text", "--no-ext-diff", "--no-textconv", *extra, *pathspecs],
             cwd=str(root),
             capture_output=True,
             check=False,

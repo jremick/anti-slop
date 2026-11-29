@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -38,6 +39,45 @@ def _extract_json_block(text: str) -> dict:
     end = text.rfind("}")
     assert start != -1 and end != -1 and end > start, f"No JSON object found in:\n{text}"
     return json.loads(text[start : end + 1])
+
+
+def _run_action(cwd: Path, **env_overrides: str) -> subprocess.CompletedProcess:
+    action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
+    marker = "      run: |\n"
+    idx = action_text.find(marker)
+    assert idx > 0, "Action run block missing"
+    script_lines = [
+        line[8:] if line.startswith("        ") else line
+        for line in action_text[idx + len(marker) :].splitlines()
+    ]
+    bash_script = "\n".join(script_lines) + "\n"
+
+    env = os.environ.copy()
+    env.update({
+        "PATH": str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", os.defpath),
+        "ACTION_PATH": str(REPO_ROOT),
+        "INPUT_ALLOW_TEST_EDIT": "false",
+        "INPUT_ALLOW_TEST_SKIP": "false",
+        "INPUT_STRICT_PROSE": "false",
+        "INPUT_NO_BUDGET": "true",
+        "INPUT_MAX_NET_LOC": "400",
+        "INPUT_MAX_FILES": "10",
+        "INPUT_CHECK_PR_BODY": "false",
+        "INPUT_FILES": "",
+        "BASE_REF": "",
+        "BASE_SHA": "",
+        "BEFORE_SHA": "",
+        "PR_BODY": "",
+    })
+    env.update(env_overrides)
+    return subprocess.run(
+        ["bash", "-c", bash_script],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class PackagingMetadataTests(unittest.TestCase):
@@ -163,44 +203,99 @@ class PackagingMetadataTests(unittest.TestCase):
         # Multi-line YAML `files: |` inputs must normalize newlines before splitting.
         self.assertIn("tr '\\r\\n' '  '", run_block)
 
+    def test_action_and_local_diff_gate_read_python_marked_binary(self) -> None:
+        from gates.git_diff import working_tree_diff
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", *args], cwd=root, check=True)
+
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / "app.py").write_text("def run():\n    work()\n")
+            git("add", ".")
+            git("commit", "-qm", "Base")
+            (root / ".gitattributes").write_text("*.py -diff\n")
+            (root / "app.py").write_text("def run():\n    try: work()\n    except Exception: pass\n")
+            (root / "test_app.py").write_text("import pytest\n@pytest.mark.skip\ndef test_app(): pass\n")
+            (root / "asset.bin").write_bytes(b"\x00\xff\x01")
+
+            def check_gate(patch: str) -> None:
+                result = subprocess.run(
+                    [sys.executable, "-B", str(DIFF_CHECK_SCRIPT), "--diff", "-", "--allow-test-edit", "--no-budget"],
+                    cwd=root, input=patch, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("DIFF-SILENT-CATCH", result.stderr)
+                self.assertIn("DIFF-TEST-SKIP", result.stderr)
+
+            check_gate(working_tree_diff(root))
+            git("add", ".")
+            check_gate(working_tree_diff(root, staged_only=True))
+            git("commit", "-qm", "Changes")
+            result = _run_action(root, INPUT_ALLOW_TEST_EDIT="true")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("DIFF-SILENT-CATCH", result.stderr)
+            self.assertIn("DIFF-TEST-SKIP", result.stderr)
+
+    def test_real_png_preserves_locks_and_file_count_without_loc_or_audit_payload(self) -> None:
+        import struct
+        import zlib
+        from gates import audit, diff_check
+        from gates.git_diff import working_tree_diff
+
+        def png(note: bytes) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+                    + chunk(b"tEXt", b"Comment\0" + note) + chunk(b"IDAT", zlib.compress(b"\0\0"))
+                    + chunk(b"IEND", b""))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> bytes:
+                return subprocess.check_output(["git", *args], cwd=repo)
+
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (repo / "changed.png").write_bytes(png(b"base"))
+            git("add", ".")
+            git("commit", "-qm", "Base")
+            for path in ("changed.png", "new.png"):
+                (repo / path).write_bytes(png(b"private image metadata\n" * 500))
+            patch = working_tree_diff(repo)
+            stats = diff_check.parse_unified_diff(patch)["stats"]
+            self.assertEqual((stats["files_changed"], stats["added_lines"], stats["deleted_lines"]), (2, 0, 0))
+            self.assertNotIn("private image metadata", patch)
+            git("add", ".")
+            git("commit", "-qm", "Update artwork")
+            action = _run_action(repo, INPUT_NO_BUDGET="false")
+            self.assertEqual(action.returncode, 0, action.stderr)
+            locked = _run_action(repo, INPUT_PROTECT_PATHS="changed.png")
+            self.assertEqual(locked.returncode, 1, locked.stderr)
+            self.assertIn("DIFF-PROTECTED-PATH", locked.stderr)
+            rc, patch, error = audit._collect_git_diff(repo, base_ref="HEAD~1")
+            self.assertEqual(rc, 0, error)
+            self.assertNotIn("private image metadata", patch)
+            self.assertIn("new.png", patch)
+
+            raw = git("diff", "--text", "HEAD~1", "HEAD", "--")
+            for args in ([], ["--diff", "-"]):
+                result = subprocess.run([sys.executable, "-B", str(DIFF_CHECK_SCRIPT), "--json", *args],
+                                        cwd=repo, input=raw, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["stats"]["net_loc"], 0)
+            # A text file with a binary filename still consumes the line budget.
+            (repo / "text.png").write_text("real text\n" * 450)
+            self.assertEqual(diff_check.parse_unified_diff(working_tree_diff(repo))["stats"]["net_loc"], 450)
+
     def test_action_yml_shell_handles_single_commit_multi_commit_and_files_mode(self) -> None:
-        action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
-        marker = "      run: |\n"
-        idx = action_text.find(marker)
-        self.assertGreater(idx, 0)
-        script_lines = [
-            line[8:] if line.startswith("        ") else line
-            for line in action_text[idx + len(marker) :].splitlines()
-        ]
-        bash_script = "\n".join(script_lines) + "\n"
-
-        def _run_action(cwd: Path, **env_overrides: str) -> subprocess.CompletedProcess:
-            env = os.environ.copy()
-            env.update({
-                "ACTION_PATH": str(REPO_ROOT),
-                "INPUT_ALLOW_TEST_EDIT": "false",
-                "INPUT_ALLOW_TEST_SKIP": "false",
-                "INPUT_STRICT_PROSE": "false",
-                "INPUT_NO_BUDGET": "true",
-                "INPUT_MAX_NET_LOC": "400",
-                "INPUT_MAX_FILES": "10",
-                "INPUT_CHECK_PR_BODY": "false",
-                "INPUT_FILES": "",
-                "BASE_REF": "",
-                "BASE_SHA": "",
-                "BEFORE_SHA": "",
-                "PR_BODY": "",
-            })
-            env.update(env_overrides)
-            return subprocess.run(
-                ["bash", "-c", bash_script],
-                cwd=cwd,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -759,14 +854,14 @@ class HookInstallerTests(unittest.TestCase):
         ]
         self.assertIn("echo keep-me", pre_cmds)
         antislop_pre = [c for c in pre_cmds if "anti-slop-hook" in c or "run_diff_gate_hook.py" in c]
-        self.assertEqual(antislop_pre, ["anti-slop-hook --harness claude --stdin-tool-json --require-session"])
+        self.assertEqual(antislop_pre, ["anti-slop-hook --harness claude --stdin-tool-json --require-session || exit 2"])
 
         stop_cmds = [
             h["command"]
             for entry in updated_claude["hooks"]["Stop"]
             for h in entry["hooks"]
         ]
-        self.assertEqual(stop_cmds, ["anti-slop-hook --harness claude --no-budget --require-session"])
+        self.assertEqual(stop_cmds, ["anti-slop-hook --harness claude --no-budget --require-session || exit 2"])
 
         # Re-running is strictly idempotent with zero duplicates.
         proc2 = self._run_installer("--install", "claude", with_installed_script_on_path=True)
@@ -795,7 +890,7 @@ class HookInstallerTests(unittest.TestCase):
         self.assertIn("other-custom-hook", updated_agy)
         self.assertIn("anti-slop-diff-gate", updated_agy)
         agy_stop_cmd = updated_agy["anti-slop-diff-gate"]["Stop"][0]["command"]
-        self.assertIn("python3 -B", agy_stop_cmd)
+        self.assertEqual(shlex.split(agy_stop_cmd)[:2], [sys.executable, "-B"])
         self.assertIn("run_diff_gate_hook.py", agy_stop_cmd)
         self.assertIn("--harness antigravity --no-budget", agy_stop_cmd)
 
@@ -813,11 +908,11 @@ class HookInstallerTests(unittest.TestCase):
         codex_data = json.loads(codex_cfg.read_text(encoding="utf-8"))
         self.assertEqual(
             codex_data["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
-            "anti-slop-hook --harness codex --stdin-tool-json --require-session",
+            "anti-slop-hook --harness codex --stdin-tool-json --require-session || exit 2",
         )
         self.assertEqual(
             codex_data["hooks"]["PostToolUse"][0]["hooks"][0]["command"],
-            "anti-slop-hook --harness codex --no-budget --require-session",
+            "anti-slop-hook --harness codex --no-budget --require-session || exit 2",
         )
 
     def test_install_refuses_to_overwrite_malformed_json(self) -> None:
@@ -850,7 +945,7 @@ class HookInstallerTests(unittest.TestCase):
         base_env["PATH"] = f"{ephemeral_bin}{os.pathsep}{os.pathsep.join(clean_parts)}"
 
         # Running from persistent local checkout with only archive-v0/bin/anti-slop-hook on PATH:
-        # must ignore archive-v0 bin and wire persistent `python3 -B <script>`, NOT bare `anti-slop-hook`.
+        # The local command retains the installer's validated interpreter.
         proc_local = subprocess.run(
             [sys.executable, "-B", str(HOOK_SCRIPT), "--install", "claude", "--dry-run"],
             capture_output=True,
@@ -861,7 +956,7 @@ class HookInstallerTests(unittest.TestCase):
         self.assertEqual(proc_local.returncode, 0, msg=proc_local.stderr)
         preview_local = _extract_json_block(proc_local.stdout)
         local_cmd = preview_local["hooks"]["Stop"][0]["hooks"][0]["command"]
-        self.assertTrue(local_cmd.startswith("python3 -B "), msg=local_cmd)
+        self.assertEqual(shlex.split(local_cmd)[:2], [sys.executable, "-B"])
         self.assertNotIn("archive-v0", local_cmd)
 
         # 2. Running the script itself from inside an ephemeral uvx archive-v0 dir:
@@ -882,7 +977,7 @@ class HookInstallerTests(unittest.TestCase):
         uvx_stop_cmd = preview_uvx["hooks"]["Stop"][0]["hooks"][0]["command"]
         self.assertEqual(
             uvx_stop_cmd,
-            "uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness claude --no-budget --require-session",
+            "uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness claude --no-budget --require-session || exit 2",
         )
         self.assertNotIn("archive-v0", uvx_stop_cmd)
         self.assertIn("uv tool install", proc_uvx.stdout)

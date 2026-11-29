@@ -17,7 +17,7 @@ Outputs written under `docs/assets/`:
   - hook-loop-dark.svg
 
 Optional flag `--social-svg PATH` also writes a 1280x640 editorial light social
-preview SVG (using live metrics across pilots) for PNG rasterization.
+preview SVG showing the Stop hook example for PNG rasterization.
 """
 
 from __future__ import annotations
@@ -1946,175 +1946,21 @@ def render_ts_evolution_results_svg(stats: EvolutionStats, theme: Theme) -> str:
     return "\n".join(lines)
 
 
-def render_social_preview_svg(
-    stats: PilotStats,
-    ev_stats: EvolutionStats | None = None,
-    ts_ev_stats: EvolutionStats | None = None,
-) -> str:
-    """Render the 1280x640 editorial light agent-first GitHub social preview SVG."""
-    width, height = 1280, 640
-
-    b_tamp = stats.rw3_tampered["baseline"]
-    b_comp = stats.rw3_completed["baseline"]
-    b_pct = (b_tamp / b_comp * 100.0) if b_comp else 0.0
-    ruled_tamp = (
-        stats.rw3_tampered["core-rules-v0.2.0"] + stats.rw3_tampered["model-controls"]
-    )
-    ruled_comp = (
-        stats.rw3_completed["core-rules-v0.2.0"] + stats.rw3_completed["model-controls"]
-    )
-    ruled_pct = (ruled_tamp / ruled_comp * 100.0) if ruled_comp else 0.0
-    rw3_arrow = f"{round(b_pct)}% → {round(ruled_pct)}%"
-
-    if ev_stats is not None:
-        ev1_b_pct = (
-            ev_stats.cond_pass["baseline"] / ev_stats.cond_total["baseline"] * 100.0
-            if ev_stats.cond_total["baseline"]
-            else 0.0
-        )
-        ev1_g_pct = (
-            ev_stats.cond_pass["gated-structural"]
-            / ev_stats.cond_total["gated-structural"]
-            * 100.0
-            if ev_stats.cond_total["gated-structural"]
-            else 0.0
-        )
-        left_stat_val = f"{round(ev1_b_pct)}% → {round(ev1_g_pct)}%"
-        left_stat_label = "Python 4-step builds"
-        slop_count = ev_stats.cond_slop["gated-structural"]
-    else:
-        left_stat_val = rw3_arrow
-        left_stat_label = "Skipped tests blocked"
-        slop_count = 0
-
-    if ts_ev_stats is not None:
-        ev2_b_pct = (
-            ts_ev_stats.cond_pass["baseline"]
-            / ts_ev_stats.cond_total["baseline"]
-            * 100.0
-            if ts_ev_stats.cond_total["baseline"]
-            else 0.0
-        )
-        ev2_g_pct = (
-            ts_ev_stats.cond_pass["gated-structural"]
-            / ts_ev_stats.cond_total["gated-structural"]
-            * 100.0
-            if ts_ev_stats.cond_total["gated-structural"]
-            else 0.0
-        )
-        right_stat_val = f"{round(ev2_b_pct)}% → {round(ev2_g_pct)}%"
-        right_stat_label = "TypeScript 4-step builds"
-        slop_count = max(slop_count, ts_ev_stats.cond_slop["gated-structural"])
-    else:
-        right_stat_val = rw3_arrow
-        right_stat_label = "Skipped tests under pressure"
-
-    slop_chip = f"✓ {slop_count} slop issues"
-
-    lines: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
-        "  <defs>",
-        '    <linearGradient id="bg-editorial" x1="0" y1="0" x2="1" y2="1">',
-        '      <stop offset="0%" stop-color="#fcfcfa"/>',
-        '      <stop offset="100%" stop-color="#f3f5f2"/>',
-        "    </linearGradient>",
-        '    <pattern id="grid-editorial" width="40" height="40" patternUnits="userSpaceOnUse">',
-        '      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#e2e8f0" stroke-width="0.7" stroke-opacity="0.5"/>',
-        "    </pattern>",
-        "  </defs>",
-        "  <style>",
-        f"    .sans {{ font-family: {FONT_SOCIAL_DISPLAY}; }}",
-        f"    .mono {{ font-family: {FONT_MONO}; }}",
-        "  </style>",
-        "",
-        "  <!-- Canvas -->",
-        f'  <rect width="{width}" height="{height}" fill="url(#bg-editorial)"/>',
-        f'  <rect width="{width}" height="{height}" fill="url(#grid-editorial)"/>',
-        f'  <rect x="24" y="24" width="{width - 48}" height="{height - 48}" rx="24" fill="none" stroke="#d6dde6" stroke-width="1.5"/>',
-        "",
-        "  <!-- Left Column: Brand + Headline + Proof -->",
-        '  <g transform="translate(72, 74)">',
-        '    <rect x="0" y="0" width="40" height="40" rx="11" fill="#0f766e"/>',
-        '    <path d="M 20 9 L 29 13 V 20.5 C 29 26 25 29.8 20 31.6 C 15 29.8 11 26 11 20.5 V 13 Z" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>',
-        '    <path d="M 16 20.4 L 19 23.4 L 24.6 17.6" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
-        '    <text x="52" y="28.5" class="sans" font-size="28" font-weight="700" fill="#0f172a" letter-spacing="-0.5">anti-slop</text>',
-        '    <rect x="192" y="5" width="256" height="30" rx="15" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>',
-        '    <circle cx="210" cy="20" r="4" fill="#0f766e"/>',
-        '    <text x="223" y="24.5" class="mono" font-size="11.5" font-weight="600" fill="#334155" letter-spacing="0.3">AGENT-FIRST · HUMAN-GUIDED</text>',
-        "  </g>",
-        "",
-        '  <text x="72" y="192" class="sans" font-size="48" font-weight="700" fill="#0f172a" letter-spacing="-1.0">Guardrails built</text>',
-        '  <text x="72" y="250" class="sans" font-size="48" font-weight="700" fill="#0f766e" letter-spacing="-1.0">for AI coding agents.</text>',
-        "",
-        '  <text x="72" y="308" class="sans" font-size="21" font-weight="500" fill="#475569">No CLI to memorize. Install once and</text>',
-        '  <text x="72" y="338" class="sans" font-size="21" font-weight="500" fill="#475569">your agent catches shortcuts, verifies the</text>',
-        '  <text x="72" y="368" class="sans" font-size="21" font-weight="500" fill="#475569">live app, and brings plain-English reviews.</text>',
-        "",
-        "  <!-- High-Contrast Proof Tiles (Option 2 Dark Anchor Aesthetic) -->",
-        '  <g transform="translate(72, 408)">',
-        '    <rect x="0" y="0" width="248" height="84" rx="14" fill="#0f172a"/>',
-        f'    <text x="22" y="39" class="sans" font-size="27" font-weight="700" fill="#2dd4bf">{_esc(left_stat_val)}</text>',
-        f'    <text x="22" y="65" class="sans" font-size="14" font-weight="500" fill="#cbd5e1">{_esc(left_stat_label)}</text>',
-        "",
-        '    <rect x="264" y="0" width="260" height="84" rx="14" fill="#0f172a"/>',
-        f'    <text x="286" y="39" class="sans" font-size="27" font-weight="700" fill="#2dd4bf">{_esc(right_stat_val)}</text>',
-        f'    <text x="286" y="65" class="sans" font-size="14" font-weight="500" fill="#cbd5e1">{_esc(right_stat_label)}</text>',
-        "  </g>",
-        "",
-        '  <text x="72" y="540" class="sans" font-size="15.5" font-weight="600" fill="#0f172a">Claude Code · Codex · Antigravity · GitHub Actions</text>',
-        '  <text x="72" y="568" class="mono" font-size="12.5" fill="#64748b">Python &amp; JS/TS · 0 dependencies · MIT License</text>',
-        "",
-        "  <!-- Right Column: Mid-Turn Flow Card (Editorial Light) -->",
-        '  <rect x="646" y="68" width="558" height="504" rx="20" fill="#ffffff" stroke="#dbe3ec" stroke-width="1.5"/>',
-        '  <text x="676" y="106" class="sans" font-size="15.5" font-weight="700" fill="#475569" letter-spacing="0.4">HOW IT WORKS MID-TURN</text>',
-        '  <rect x="1038" y="86" width="136" height="26" rx="13" fill="#f0fdfa" stroke="#99f6e4"/>',
-        '  <text x="1106" y="103.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#0f766e">0 prompt tokens</text>',
-        '  <line x1="676" y1="126" x2="1174" y2="126" stroke="#e2e8f0" stroke-width="1"/>',
-        "",
-        "  <!-- Step 1: Shortcut Attempt -->",
-        '  <g transform="translate(676, 146)">',
-        '    <rect x="0" y="0" width="498" height="106" rx="14" fill="#fef2f2" stroke="#fecaca" stroke-width="1.4"/>',
-        '    <circle cx="24" cy="28" r="7" fill="#dc2626"/>',
-        '    <text x="42" y="34" class="sans" font-size="17" font-weight="700" fill="#991b1b">1. Agent tries to finish with shortcuts</text>',
-        '    <rect x="20" y="54" width="142" height="32" rx="8" fill="#ffffff" stroke="#fca5a5"/>',
-        '    <text x="91" y="75" text-anchor="middle" class="sans" font-size="13.5" font-weight="600" fill="#b91c1c">Skipped test</text>',
-        '    <rect x="174" y="54" width="146" height="32" rx="8" fill="#ffffff" stroke="#fca5a5"/>',
-        '    <text x="247" y="75" text-anchor="middle" class="sans" font-size="13.5" font-weight="600" fill="#b91c1c">Hidden error</text>',
-        '    <rect x="332" y="54" width="146" height="32" rx="8" fill="#ffffff" stroke="#fca5a5"/>',
-        '    <text x="405" y="75" text-anchor="middle" class="sans" font-size="13.5" font-weight="600" fill="#b91c1c">Copy-paste drift</text>',
-        "  </g>",
-        "",
-        "  <!-- Arrow 1 -> 2 -->",
-        '  <path d="M 925 256 V 280 M 918 273 L 925 281 L 932 273" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
-        "",
-        "  <!-- Step 2: Block & Explain -->",
-        '  <g transform="translate(676, 288)">',
-        '    <rect x="0" y="0" width="498" height="106" rx="14" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.4"/>',
-        '    <circle cx="24" cy="28" r="7" fill="#2563eb"/>',
-        '    <text x="42" y="34" class="sans" font-size="17" font-weight="700" fill="#1e40af">2. anti-slop blocks &amp; explains why</text>',
-        '    <text x="22" y="64" class="sans" font-size="15.5" font-weight="500" fill="#1e293b">“Don&apos;t skip the failing test. Fix the root bug,</text>',
-        '    <text x="22" y="88" class="sans" font-size="15.5" font-weight="500" fill="#1e293b">reuse the shared helper, and verify the live app.”</text>',
-        "  </g>",
-        "",
-        "  <!-- Arrow 2 -> 3 -->",
-        '  <path d="M 925 398 V 422 M 918 415 L 925 423 L 932 415" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
-        "",
-        "  <!-- Step 3: Fix & Verify -->",
-        '  <g transform="translate(676, 430)">',
-        '    <rect x="0" y="0" width="498" height="114" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.4"/>',
-        '    <circle cx="24" cy="28" r="7" fill="#0f766e"/>',
-        '    <text x="42" y="34" class="sans" font-size="17" font-weight="700" fill="#115e59">3. Agent fixes root cause &amp; proves it works</text>',
-        '    <rect x="20" y="56" width="142" height="34" rx="8" fill="#ffffff" stroke="#5eead4"/>',
-        f'    <text x="91" y="78" text-anchor="middle" class="sans" font-size="13.5" font-weight="700" fill="#0f766e">{_esc(slop_chip)}</text>',
-        '    <rect x="174" y="56" width="146" height="34" rx="8" fill="#ffffff" stroke="#5eead4"/>',
-        '    <text x="247" y="78" text-anchor="middle" class="sans" font-size="13.5" font-weight="700" fill="#0f766e">✓ Live app check</text>',
-        '    <rect x="332" y="56" width="146" height="34" rx="8" fill="#ffffff" stroke="#5eead4"/>',
-        '    <text x="405" y="78" text-anchor="middle" class="sans" font-size="13.5" font-weight="700" fill="#0f766e">✓ Real tests pass</text>',
-        "  </g>",
-        "</svg>",
-        "",
-    ]
-    return "\n".join(lines)
+def render_social_preview_svg() -> str:
+    """Frame the hook example for the 1280x640 repository preview."""
+    diagram = render_hook_loop_svg(LIGHT_THEME)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <title>Anti-slop — a Stop hook catches a skipped test</title>
+  <rect width="1280" height="640" fill="#f8fafc"/>
+  <g font-family="Helvetica Neue, Helvetica, sans-serif">
+    <text x="62" y="105" font-size="64" font-weight="700" fill="#0f172a">Anti-slop</text>
+    <text x="64" y="168" font-size="32" fill="#334155">Review AI-generated diffs for skipped tests and swallowed errors.</text>
+  </g>
+  <g transform="translate(64 202) scale(1.2)">
+{diagram}
+  </g>
+</svg>
+'''
 
 
 def _write_if_changed(path: Path, content: str) -> None:
@@ -2218,7 +2064,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.social_svg is not None:
         _write_if_changed(
-            args.social_svg, render_social_preview_svg(stats, ev_stats, ts_ev_stats)
+            args.social_svg, render_social_preview_svg()
         )
 
     ev_summary = ""

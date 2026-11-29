@@ -813,13 +813,13 @@ def _find_permanent_console_script(name: str = "anti-slop-hook") -> Optional[Pat
 
 
 def _resolve_portable_hook_base_command() -> str:
-    """Prefer permanent `anti-slop-hook` on PATH; fall back to uvx (if ephemeral) or `python3 -B <script>`."""
+    """Use the installed hook, uvx for transient paths, or the installer's Python."""
     if _find_permanent_console_script("anti-slop-hook") is not None:
         return "anti-slop-hook"
     script_path = Path(__file__).resolve()
     if _is_ephemeral_cache_path(script_path) or _is_ephemeral_cache_path(Path(sys.executable)):
         return UVX_HOOK_BASE_COMMAND
-    return f"python3 -B {shlex.quote(str(script_path))}"
+    return f"{shlex.quote(sys.executable)} -B {shlex.quote(str(script_path))}"
 
 
 def _install_target_path(target: str, home: Optional[Path] = None) -> Path:
@@ -837,18 +837,6 @@ def _is_antislop_hook_command(command: Any) -> bool:
     if not isinstance(command, str):
         return False
     return "anti-slop-hook" in command or "run_diff_gate_hook.py" in command
-
-
-def _build_install_commands(
-    target: str,
-    *,
-    base_cmd: str,
-    allow_test_edit: bool = False,
-) -> Tuple[str, str]:
-    suffix = " --allow-test-edit" if allow_test_edit else ""
-    pre_cmd = f"{base_cmd} --harness {target} --stdin-tool-json --require-session{suffix}"
-    diff_cmd = f"{base_cmd} --harness {target} --no-budget --require-session{suffix}"
-    return pre_cmd, diff_cmd
 
 
 def _upsert_grouped_hook_event(
@@ -936,11 +924,12 @@ def _merge_install_config(
 ) -> Tuple[Dict[str, Any], bool]:
     """Return (updated_config, changed) for target CLI without mutating existing."""
     updated: Dict[str, Any] = copy.deepcopy(existing)
-    pre_cmd, diff_cmd = _build_install_commands(
-        target,
-        base_cmd=base_cmd,
-        allow_test_edit=allow_test_edit,
-    )
+    command = f"{base_cmd} --harness {target}"
+    suffix = " --allow-test-edit" if allow_test_edit else ""
+    # An interpreter or console script removed after installation must also block.
+    start_cmd = f"{command} --session-start || exit 2"
+    pre_cmd = f"{command} --stdin-tool-json --require-session{suffix} || exit 2"
+    diff_cmd = f"{command} --no-budget --require-session{suffix} || exit 2"
 
     if target in ("claude", "codex"):
         raw_hooks = updated.get("hooks")
@@ -953,7 +942,7 @@ def _merge_install_config(
             raise ValueError("Expected top-level 'hooks' field to be a JSON object.")
 
         events = [
-            ("SessionStart", None, f"{base_cmd} --harness {target} --session-start"),
+            ("SessionStart", None, start_cmd),
             ("PreToolUse", CLAUDE_PRETOOL_MATCHER if target == "claude" else CODEX_EDIT_MATCHER, pre_cmd),
             ("Stop", None, diff_cmd),
         ]
@@ -990,7 +979,6 @@ def _merge_install_config(
                 ],
             }
         ]
-        start_cmd = f"{base_cmd} --harness antigravity --session-start"
         desired_start = [{"type": "command", "command": start_cmd, "timeout": 15}]
         desired_stop = [
             {
@@ -1213,6 +1201,18 @@ def _emit_result(*, harness: str, mode: str, code: int, message: str) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if sys.version_info < (3, 11):
+        print("[anti-slop hook] Python 3.11 or newer is required.", file=sys.stderr)
+        return 2
+    try:
+        return _run(argv)
+    except Exception as exc:
+        # Claude/Codex treat an uncaught exception's default status 1 as non-blocking.
+        print(f"[anti-slop hook] {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run(argv: Optional[Sequence[str]]) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Global-safe CLI hook wrapper around gates/diff_check.py for "

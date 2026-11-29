@@ -105,6 +105,9 @@ class StructuralDetectorsTests(unittest.TestCase):
         for ext in ("js", "ts"):
             for assertion in ("t.strictEqual(actual, 3)", "t.equal(actual, 3)",
                               "t.deepEqual(actual, want)", "t.ok(actual)", "await t.rejects(op)",
+                              "t.deepStrictEqual(actual, want)", "t.notStrictEqual(actual, old)",
+                              "t.match(actual, want)", "t.same(actual, want)", "t.notOk(actual)",
+                              "t.fail('unreachable')", "t.doesNotThrow(op)",
                               "t.throws(op)", "assert.deepStrictEqual(actual, want)",
                               "assert.strict.equal(actual, 3)", "expect(actual).toEqual(want)"):
                 with self.subTest(ext=ext, assertion=assertion):

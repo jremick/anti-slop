@@ -42,6 +42,7 @@ if _PKG_PARENT not in sys.path:
 
 from gates import diff_check as _dc  # noqa: E402
 from gates import structural as _struct  # noqa: E402
+from gates.git_diff import readable_patch  # noqa: E402
 
 
 SCHEMA_VERSION = 1
@@ -934,7 +935,7 @@ def load_active_deterministic_rules(
     *,
     require_exists: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Return ONLY approved, verified, tamper-checked deterministic rules from store_path."""
+    """Return approved, verified deterministic rules with matching proposal checksums."""
     path = Path(store_path)
     if not path.is_file():
         if require_exists:
@@ -1978,16 +1979,14 @@ def _mine_git_history(
                 churn_signals.append({"kind": "fix", "commit": short_sha, "date": author_iso, "subject": subject})
 
         diff_proc = subprocess.run(
-            ["git", "show", "--format=", "--unified=3", "--no-color", "--no-ext-diff", full_sha],
+            ["git", "show", "--format=", "--unified=3", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--end-of-options", full_sha, "--"],
             cwd=root,
             capture_output=True,
-            text=True,
-            errors="replace",
             check=False,
         )
         if diff_proc.returncode != 0 or not diff_proc.stdout.strip():
             continue
-        filtered_diff = _filter_unified_diff_for_mining(diff_proc.stdout)
+        filtered_diff = _filter_unified_diff_for_mining(readable_patch(root, diff_proc.stdout))
         if not filtered_diff.strip():
             continue
 

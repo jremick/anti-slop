@@ -39,6 +39,9 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 
+from gates.git_diff import PATCH_OPTIONS, branch_diff, git_output, read_patch, readable_patch, resolve_commit  # noqa: E402
+
+
 AUDIT_SCHEMA_VERSION = 1
 DEFAULT_AUDIT_RECEIPT_REL = ".anti-slop/last-audit.json"
 DEFAULT_TIMEOUT_S = 180.0
@@ -169,11 +172,9 @@ def detect_author_provider(
             )
         return inferred, f"flag:--author-model({author_model})"
 
-    log_range = f"{base_ref}..HEAD" if base_ref else "-n 3"
-    git_cmd = ["git", "log", "--format=%B%n---"] + (
-        [log_range] if base_ref else ["-n", "3"]
-    )
     try:
+        commits = ["-n", "3"] if base_ref is None else [f"{resolve_commit(repo_root, base_ref)}..HEAD"]
+        git_cmd = ["git", "log", "--format=%B%n---", *commits, "--"]
         proc = subprocess.run(
             git_cmd,
             cwd=str(repo_root),
@@ -182,6 +183,8 @@ def detect_author_provider(
             errors="replace",
             check=False,
         )
+    except ValueError as exc:
+        raise AuditConfigError(f"Cannot resolve audit base: {exc}") from exc
     except OSError:
         return None, "unavailable"
 
@@ -455,53 +458,23 @@ def parse_audit_response(raw_text: str) -> Dict[str, Any]:
 
 
 def _collect_git_diff(repo_root: Path, *, base_ref: Optional[str] = None) -> Tuple[int, str, str]:
-    if base_ref:
-        proc = subprocess.run(
-            ["git", "diff", "--unified=3", f"{base_ref}...HEAD"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
-
-    head = subprocess.run(
-        ["git", "rev-parse", "--verify", "HEAD"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if head.returncode == 0:
-        proc = subprocess.run(
-            ["git", "diff", "--unified=3", "HEAD"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
-
-    staged = subprocess.run(
-        ["git", "diff", "--cached", "--unified=3"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    unstaged = subprocess.run(
-        ["git", "diff", "--unified=3"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    chunks = [c for c in (staged.stdout, unstaged.stdout) if c.strip()]
-    return 0, "\n".join(chunks), unstaged.stderr or staged.stderr
+    try:
+        if base_ref is not None:
+            return 0, branch_diff(repo_root, base_ref), ""
+        head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+                              cwd=repo_root, capture_output=True)
+        if head.returncode == 0:
+            diff = git_output(repo_root, "diff", *PATCH_OPTIONS, "HEAD", "--")
+        elif head.returncode == 1:
+            # An unborn branch can have staged and unstaged changes to the same path.
+            staged = git_output(repo_root, "diff", "--cached", *PATCH_OPTIONS, "--")
+            unstaged = git_output(repo_root, "diff", *PATCH_OPTIONS, "--")
+            diff = b"\n".join(chunk for chunk in (staged, unstaged) if chunk.strip())
+        else:
+            raise ValueError("Unable to resolve Git HEAD")
+    except (ValueError, OSError) as exc:
+        return 2, "", str(exc)
+    return 0, readable_patch(repo_root, diff), ""
 
 
 def _run_auditor_subprocess(
@@ -846,7 +819,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--write-receipt",
         action="store_true",
-        help=f"Write a SHA-256 audit receipt (default: {DEFAULT_AUDIT_RECEIPT_REL}).",
+        help=f"Save the audit report with an unkeyed SHA-256 checksum (default: {DEFAULT_AUDIT_RECEIPT_REL}).",
     )
     parser.add_argument("--receipt", default=None, help="Custom path for --write-receipt.")
     parser.add_argument("--markdown", action="store_true", help="Format output as PR-ready Markdown.")
@@ -866,14 +839,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if spec_text is None:
             raise AuditConfigError("Provide --spec or --spec-file with the explicit task requirements.")
 
+        base = None
+        if args.base is not None:
+            try:
+                base = resolve_commit(root, args.base)
+            except ValueError as exc:
+                raise AuditConfigError(f"Cannot resolve audit base: {exc}") from exc
+
         summary_text = args.summary
         if args.summary_file is not None:
             summary_text = Path(args.summary_file).read_text(encoding="utf-8")
 
         if args.diff is not None:
-            diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
+            diff_text = read_patch(root, args.diff)
         else:
-            rc, diff_text, git_err = _collect_git_diff(root, base_ref=args.base)
+            rc, diff_text, git_err = _collect_git_diff(root, base_ref=base)
             if rc != 0:
                 raise AuditConfigError(f"Unable to read git diff in {root}: {git_err.strip()}")
 
@@ -892,7 +872,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             summary_text=summary_text,
             author_provider=args.author_provider,
             author_model=args.author_model,
-            base_ref=args.base,
+            base_ref=base,
             auditor=args.auditor,
             auditor_cmd=args.auditor_cmd,
             auditor_model=args.auditor_model,

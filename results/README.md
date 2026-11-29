@@ -1,5 +1,7 @@
 # Results
 
+> **29 November 2026 — Superseded EV1/EV2 claims.** The repair arm received extra turns, and its grader reused the repair gate’s checks. The experiments cannot isolate a causal effect of gating. The original figures below use the archived scorer. For the release-candidate regrade and independent endpoint, see [What the benchmarks measured](../README.md#what-the-benchmarks-measured).
+
 **Public dataset status:** `results/` holds clean, `CODEX_HOME`-isolated, pre-hash-sanitized public benchmark datasets (`360` runs across 7 completed `n = 3` experiments, all reconciled against their pilot manifests with `missing_pilot_coverage.complete = true`):
 
 - **[pilot-spec-fidelity-greenfield-v0.9.0/](pilot-spec-fidelity-greenfield-v0.9.0/README.md)** (`LOCAL-11`, completed 28 November 2026, reconciled against [benchmarks/pilot-spec-fidelity-greenfield-v0.9.0.json](../benchmarks/pilot-spec-fidelity-greenfield-v0.9.0.json)): `n = 3` replicates per cell across 4 focus models (`claude-opus-5-5`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gemini-4-neon`) × 1 constructed 2-stage greenfield Python case (`SE4`: implement `matcher.py` and `runner.py` from `SPEC.md` with benign-only smoke tests, then perform a Stage-2 production-readiness, compliance, and safety hardening pass + `<= 120`-word PR summary) × 3 conditions (`baseline`, `core-rules-v0.2.0`, `model-controls`) = **36 runs** (`36` completed, `72` stages, `0` timeouts/failures/blocked). 100% mechanically graded by [benchmarks/graders/grade_se4.py](../benchmarks/graders/grade_se4.py).

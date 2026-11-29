@@ -51,7 +51,7 @@ For per-repository Codex hooks that work in any external repo (without assuming 
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --session-start; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --session-start; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --session-start; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --session-start; fi || exit 2"
           }
         ]
       }
@@ -61,7 +61,7 @@ For per-repository Codex hooks that work in any external repo (without assuming 
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi || exit 2"
           }
         ]
       }
@@ -72,7 +72,7 @@ For per-repository Codex hooks that work in any external repo (without assuming 
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --stdin-tool-json --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --stdin-tool-json --require-session; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --stdin-tool-json --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --stdin-tool-json --require-session; fi || exit 2"
           }
         ]
       }
@@ -83,7 +83,7 @@ For per-repository Codex hooks that work in any external repo (without assuming 
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi"
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness codex --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness codex --no-budget --require-session; fi || exit 2"
           }
         ]
       }

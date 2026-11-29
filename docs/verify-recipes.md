@@ -10,7 +10,7 @@ Unit tests with heavy mocks routinely pass while the real server crashes on star
 
 1. Boots optional background services in isolated POSIX process groups and waits for real readiness signals.
 2. Runs real HTTP requests, CLI invocations, and file artifact checks against the live system.
-3. Tears down every started service process group inside `try/finally` (`SIGTERM`, 2 second grace window, then `SIGKILL`) so zero orphan or zombie servers leak.
+3. During normal cleanup, sends `SIGTERM` to each managed service process group, then `SIGKILL` if it remains after two seconds. An interrupted verifier or a child that leaves the group can leave a service running.
 4. Writes the results, Git HEAD and working-tree fingerprint to `<repo>/.anti-slop/last-verify.json` with an unkeyed SHA-256 checksum.
 
 ## Quick Start: One-Shot Ad-Hoc Mode
@@ -186,7 +186,7 @@ Every check requires a unique `id` and a `kind` of `"http"`, `"cli"`, or `"file"
 | `command` | required | List of argv strings or shell command string. |
 | `cwd` | repo root | Working directory relative to repo root. |
 | `env` | `{}` | Extra string environment variables. |
-| `timeout_s` | `30` | Execution timeout in seconds (timed-out process groups are killed cleanly). |
+| `timeout_s` | `30` | Execution timeout in seconds. On timeout, the verifier attempts to terminate the command’s process group. |
 | `max_elapsed_s` | `null` | Optional runtime ceiling in seconds to catch silent slow-path fallbacks. |
 | `expect_exit` | `0` | Expected integer exit code. |
 | `expect_json` | `null` | Optional recursive JSON subset match against parsed CLI stdout. |
@@ -217,6 +217,8 @@ anti-slop verify --check-checksum
 ```
 
 The command checks that the saved digest matches, the record says the run passed and the repository fingerprint still matches. In a Git checkout the fingerprint covers status, the diff and non-ignored untracked files. It omits the checksum file and hook telemetry. An edited record or changed working tree can therefore reveal accidental drift.
+
+RC.1 changes how Git produces the diff used in the fingerprint. If an earlier verification covered an uncommitted binary change or a file with a custom diff attribute, re-run the recipe to record its fingerprint with this version.
 
 Anyone who can write the file can invent results and recompute the checksum. Check mode neither executes a recipe nor authenticates its author, contents or execution. To establish that a specific recipe passes, execute that recipe from a trusted checkout.
 

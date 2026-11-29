@@ -512,7 +512,7 @@ def _detect_cli_version(cli: str) -> str:
 
 def _git_show_file(repo_root: Path, rev_path: str) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "show", rev_path],
+        ["git", "-C", str(repo_root), "show", "--end-of-options", rev_path, "--"],
         capture_output=True,
         text=True,
         check=False,

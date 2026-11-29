@@ -22,7 +22,7 @@ anti-slop hook --install antigravity && anti-slop skill install antigravity
 anti-slop hook --install codex && anti-slop skill install codex
 ```
 
-If `anti-slop-hook` is on `PATH`, `--install` wires portable `anti-slop-hook` commands so hooks work in every external repository without vendoring `gates/`. When run directly from a local checkout (`python3 -B gates/hooks/run_diff_gate_hook.py --install claude`), it wires the resolved `python3 -B <script>` path instead. Re-running `--install` is idempotent and updates existing anti-slop entries in place.
+If `anti-slop-hook` is on `PATH`, `--install` wires portable `anti-slop-hook` commands so hooks work in every external repository without vendoring `gates/`. A local checkout install records the absolute path to the Python 3.11+ interpreter running the installer. The vendored examples try `python3.11` first and then `python3`. A missing or unsupported interpreter blocks the hook. Re-running `--install` is idempotent and updates existing anti-slop entries in place.
 
 ## Harness Blocking Contracts
 
@@ -33,9 +33,11 @@ If `anti-slop-hook` is on `PATH`, `--install` wires portable `anti-slop-hook` co
   - **Exit `2`:** Hard block; denies the tool edit or stops the agent from finishing and injects `stderr` back into the session as concise corrective remediation.
   - **Exit `1`:** Non-blocking hook error; never used for policy denials.
 - **Antigravity (`--harness antigravity` or auto-detected via camelCase stdin JSON):**
-  - Always exits `0` with a JSON object on `stdout`:
+  - For a policy decision, exits `0` with a JSON object on `stdout`:
   - `PreToolUse`: `{"decision": "allow"}` on pass, or `{"decision": "deny", "reason": "..."}` on unauthorized `tests/` edits (inspecting `toolCall.name` and `toolCall.args`).
   - `Stop`: `{"decision": "allow"}` on pass, or `{"decision": "continue", "reason": "..."}` on diff-gate violations.
+
+Unsupported Python versions and unexpected hook exceptions exit `2` and print a diagnostic to stderr.
 
 ## Global-Safe Guards & Opt-In Local Telemetry
 
@@ -48,7 +50,7 @@ The installer registers `SessionStart` before the first tool call. It records th
 - **Anti-loop `Stop` guard:** After validating policy and session state, skips the content check when Claude/Codex sets `"stop_hook_active": true`, or Antigravity sets `"continuationActive": true` or a `"terminationReason"` other than `"NO_TOOL_CALL"`.
 - **Learned-rule enforcement.** `Stop` applies approved deterministic rules from `<repo>/.anti-slop/learned/rules.json`. A missing policy that existed at baseline, an empty or invalid config, and an approved rule that fails integrity checks block the check. An unenrolled repository may omit both configs.
 - **Opt-in privacy-safe local telemetry (`<repo>/.anti-slop/telemetry.jsonl`):** Requires a Git ignore rule for the untracked telemetry path. Activated when `<repo>/.anti-slop/` already exists or `ANTI_SLOP_TELEMETRY=1` is set (never creates `<repo>/.anti-slop/` unasked in arbitrary repos, never blocks a hook if writing fails, and stays suppressed under `ANTI_SLOP_BENCHMARK_SUBJECT=1`). Records strictly zero code snippets, zero secrets, and zero absolute host paths (`{"ts": "<UTC ISO Z>", "event": "stop_hook"|"pretool_hook", "harness": "...", "blocked": true|false, "codes": [...], "file_exts": [...]}`). Keep it gitignored and mine it read-only via `anti-slop learn mine` to spot recurring slop and stale rules ready for retirement.
-- **Protected spec / decision / invariant path locks (`DIFF-PROTECTED-PATH`):** Both `PreToolUse` and `Stop` protect `.anti-slop/**` by default and enforce extra paths listed in `<repo>/.anti-slop/protected-paths.json` (plus repeatable `--protect-path <glob>`), which may include specs, decision records and invariant tests even when `--allow-test-edit` is active (override only with explicit `--allow-protected-edit` or `ANTI_SLOP_ALLOW_PROTECTED_EDIT=1`).
+- **Protected spec / decision / invariant path locks (`DIFF-PROTECTED-PATH`):** Both `PreToolUse` and `Stop` protect `.anti-slop/**` by default, except the generated `<repo>/.anti-slop/last-verify.json` and `<repo>/.anti-slop/last-audit.json`. Explicit globs can lock either output. The hooks enforce extra paths listed in `<repo>/.anti-slop/protected-paths.json` (plus repeatable `--protect-path <glob>`), which may include specs, decision records and invariant tests even when `--allow-test-edit` is active (override only with explicit `--allow-protected-edit` or `ANTI_SLOP_ALLOW_PROTECTED_EDIT=1`).
 - **Stop-hook loop circuit breaker (`--max-consecutive-blocks`):** When opt-in local telemetry records `>= 3` `[Heuristic]` consecutive `Stop` blocks on overlapping defect codes, appends a `[CIRCUIT-BREAKER]` escalation directing a fresh context reset, human escalation, or clean-room cross-family audit (`anti-slop audit`) instead of burning quota in a retry loop.
 - **Benchmark isolation & `--no-budget`:** Immediately no-ops when `ANTI_SLOP_BENCHMARK_SUBJECT=1`. Pass `--no-budget` (default in `--install` Stop/PostToolUse hooks) to disable heuristic `--max-net-loc` / `--max-files` caps and block only objective defects (`DIFF-TEST-SKIP`, `DIFF-STUB-*`, `DIFF-SUPPRESSION`, `DIFF-SILENT-CATCH`, `DIFF-DEBUG-LEFTOVER`, `DIFF-HOST-PATH`, `DIFF-CHATBOT-OPENER`, `DIFF-CHATBOT-CLOSER`, `DIFF-BROKEN-DOC-PATH`).
 

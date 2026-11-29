@@ -206,7 +206,7 @@ runs:
           ARGS+=(--files "${TARGET_FILES[@]}")
         else
           DIFF_FILE="$(mktemp)"
-          git diff --no-ext-diff --unified=3 "${BASE}...HEAD" -- > "${DIFF_FILE}"
+          git diff --text --no-ext-diff --no-textconv --unified=3 "${BASE}...HEAD" -- > "${DIFF_FILE}"
           ARGS+=(--diff "${DIFF_FILE}")
         fi
 

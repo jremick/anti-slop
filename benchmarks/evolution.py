@@ -269,7 +269,7 @@ def run_mutation_suite(
             rel = mutant["file"]
             _mutate._replace_copy_text(copy_root, rel, mutant["mutated_source"])
             try:
-                status, _ = _mutate.run_mutant_command(effective_cmd, copy_root, env, timeout_s)
+                status, _ = _mutate.run_mutant_command(effective_cmd, copy_root, env, timeout_s, mutant_file=rel)
                 counts[status] += 1
                 if status == "survived":
                     survived_mutants.append(mutant["description"])

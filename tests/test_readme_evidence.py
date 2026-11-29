@@ -1,12 +1,17 @@
-"""Check published independent endpoints against the archived grader measurements."""
+"""Check published independent endpoints against the RC regrade and original grader measurements."""
 
+import hashlib
 import json
 import math
+import sys
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.regrade_evolution import ENGINE_FILES
 
 
 def exact_binomial_interval(successes, n):
@@ -30,24 +35,63 @@ def exact_binomial_interval(successes, n):
 class ReadmeEvidenceTests(unittest.TestCase):
     def test_headline_endpoints_use_raw_mutation_counts_and_exact_intervals(self):
         readme = (ROOT / "README.md").read_text()
+        report = json.loads((ROOT / "results/ev-regrade-v1.0.0-rc.1.json").read_text())
+        regraded = {row["run_id"]: row for row in report["runs"]}
+        self.assertEqual(len(regraded), 72)
+        self.assertEqual(len(report["runs"]), len(regraded))
+        # The recorded engine is historical after RC.1. While shipping this release,
+        # changing its mutation engine or graders requires a fresh replay.
+        if (ROOT / "VERSION").read_text().strip() == "1.0.0-rc.1":
+            self.assertEqual(set(report["engine_sha256"]), set(ENGINE_FILES))
+            for path, digest in report["engine_sha256"].items():
+                self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest)
+        expected_ids = set()
         suites = {
             "Python EV1": "pilot-evolution-v0.7.0",
             "TypeScript EV2": "pilot-ts-evolution-v0.8.0",
         }
+        arms = ("baseline", "core-rules-v0.2.0", "gated-structural")
         for label, suite in suites.items():
             with self.subTest(suite=suite):
-                table_rows = [row for row in readme.splitlines() if row.startswith(f"| {label} |")]
-                self.assertEqual(len(table_rows), 1)
-                cells = [cell.strip() for cell in table_rows[0].strip("|").split("|")]
-                counts = {arm: [] for arm in ("baseline", "core-rules-v0.2.0", "gated-structural")}
+                counts = {engine: {arm: [] for arm in arms} for engine in ("RC.1", "Archived")}
                 for line in (ROOT / "results" / suite / "runs.jsonl").read_text().splitlines():
                     run = json.loads(line)
+                    run_id = run["run_id"]
+                    expected_ids.add(run_id)
+                    replay = regraded[run_id]
+                    patch = f"results/{suite}/artifacts/{run_id}/stage-4-workspace.diff"
+                    self.assertEqual(replay["patch_sha256"], run["artifact_hashes"][patch])
                     functional, = [c for c in run["checks"] if c["id"] == "functional_all_turns"]
-                    grader = json.loads((ROOT / functional["evidence"][0]).read_text())
-                    metrics = grader["metrics"]
-                    killed_enough = 100 * metrics["mutation_killed"] >= 65 * metrics["mutation_total"] > 0
-                    counts[run["condition"]].append(functional["status"] == "pass" and killed_enough)
-                for values, cell in zip(counts.values(), cells[1:], strict=True):
-                    passed, total = sum(values), len(values)
-                    low, high = exact_binomial_interval(passed, total)
-                    self.assertEqual(cell, f"{passed}/{total} ({low:.2f}%–{high:.2f}%)")
+                    stage4 = ROOT / functional["evidence"][0]
+                    grades = [
+                        json.loads(stage4.with_name(f"stage-{i}-grader.json").read_text())
+                        for i in range(1, 5)
+                    ]
+                    archived = grades[-1]["metrics"]
+                    functional_passed = all(g["metrics"]["functional_passed"] for g in grades)
+                    self.assertEqual(functional["status"] == "pass", archived["functional_passed"])
+                    self.assertTrue(functional_passed)
+                    self.assertTrue(replay["functional_passed"])
+                    self.assertEqual(archived["mutation_total"], replay["total"])
+                    outcomes = ("killed", "survived", "timed_out", "runtime_errors", "invalid")
+                    self.assertTrue(all(replay[k] >= 0 for k in outcomes))
+                    self.assertEqual(replay["total"], sum(replay[k] for k in outcomes))
+                    arm = run["condition"]
+                    scored = replay["killed"] + replay["survived"]
+                    counts["RC.1"][arm].append(
+                        functional_passed and replay["functional_passed"]
+                        and scored >= 5 and 100 * replay["killed"] >= 65 * scored
+                    )
+                    counts["Archived"][arm].append(
+                        functional_passed
+                        and 100 * archived["mutation_killed"] >= 65 * archived["mutation_total"] > 0
+                    )
+                for engine, arm_counts in counts.items():
+                    row, = [r for r in readme.splitlines() if r.startswith(f"| {label} | {engine} |")]
+                    cells = [c.strip() for c in row.strip("|").split("|")]
+                    for values, cell in zip(arm_counts.values(), cells[2:], strict=True):
+                        passed, total = sum(values), len(values)
+                        self.assertEqual(total, 12)
+                        low, high = exact_binomial_interval(passed, total)
+                        self.assertEqual(cell, f"{passed}/{total} ({low:.2f}%–{high:.2f}%)")
+        self.assertEqual(set(regraded), expected_ids)

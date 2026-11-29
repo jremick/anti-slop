@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Report security defects affecting `main` or the current `0.9.x` release line. Earlier development releases are unsupported. The v1 hardening changes described on this development branch are unreleased.
+Report security defects affecting `main` or the current `0.9.x` release line. Earlier development releases are unsupported. This branch contains the untagged `1.0.0-rc.1` hardening candidate.
 
 ## Report a vulnerability
 

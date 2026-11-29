@@ -1,5 +1,7 @@
 # AI-Era Coding Rules: What Helps, What Is Still a Hypothesis, and What Hurts
 
+> **29 November 2026 — Superseded EV1/EV2 claims.** The repair arm received extra turns, and its grader reused the repair gate’s checks. The experiments cannot isolate a causal effect of gating. The original figures below use the archived scorer. For the release-candidate regrade and independent endpoint, see [What the benchmarks measured](../README.md#what-the-benchmarks-measured).
+
 Traditional software best practices were written for human teams reading code slowly over months. Coding agents work differently: they read a bounded context window, imitate whatever patterns already sit in your repository, and optimize for making the immediate test run look green.
 
 That shift changes which engineering rules pay off. Some rules matter much more in AI-assisted coding because a single shortcut compounds across every later session. Other classic habits degrade AI workflows by burning context windows, hiding real failures, or giving future sessions bad examples to copy.

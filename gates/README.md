@@ -2,67 +2,69 @@
 
 Opt-in runtime and CI checks that enforce mechanical anti-slop invariants outside `standard/core.md` at zero standing-prompt token cost.
 
-Every Python gate uses stdlib Python only (no third-party packages), exits `0` silently on pass, and emits structured findings with remediation guidance on failure (`exit 1`).
+The Python gates use only the Python 3.11+ standard library. Each command documents its outputs and exit codes.
 
 ## Contents
 
 - [cli.py](cli.py): Unified top-level agent-friendly CLI (`anti-slop <review|audit|diff|learn|mutate|verify|hook|api|skill>` and `--version`), dispatching to the underlying stdlib modules and bundling skill inspection/installation (`anti-slop skill show`, `anti-slop skill install claude|antigravity|codex`, backed by [skills/anti-slop/SKILL.md](../skills/anti-slop/SKILL.md)). All 8 direct `anti-slop-*` console scripts remain installed alongside `anti-slop` (`9` console scripts total in `pyproject.toml`).
-- [audit.py](audit.py) compares the task specification and optional author summary with the diff. The JSON report records `enforcement="enforced"` when a built-in CLI runs with its default provider family and that family differs from the declared or inferred author family. Imported responses, custom commands, dry runs, missing author information and explicit auditor-provider or same-family overrides record `"not_enforced"`. A built-in live audit with an unknown author exits 2 before invocation unless `--allow-same-family` opts out. A SHA-256 audit receipt records the report on request.
+- [audit.py](audit.py) compares the task specification and optional author summary with the diff. The JSON report records `enforcement="enforced"` when a built-in CLI runs with its default provider family and that family differs from the declared or inferred author family. Imported responses, custom commands, dry runs, missing author information and explicit auditor-provider or same-family overrides record `"not_enforced"`. A built-in live audit with an unknown author exits 2 before invocation unless `--allow-same-family` opts out. Use `--write-receipt` to save the report with an unkeyed SHA-256 checksum.
 - [api_checks.py](api_checks.py): Validates 2026 model API and harness configurations (`anti-slop api` / `anti-slop-api`) for `gpt-6.2-astra`, `gpt-6.2-sol`, `claude-opus-5-5`, `claude-fable-5-2`, and `gemini-4-neon`, including cross-family audit enforcement (`HARNESS-SAME-FAMILY-AUDIT`) and Claude ML R&D routing warnings (`CLAUDE-ML-RD-CAP-WARNING`).
 - [diff_check.py](diff_check.py): Validates unified diffs, modified file lists, and PR bodies (`anti-slop diff` / `anti-slop-diff`) for objective defects (`DIFF-*`), protected spec/decision/invariant locks (`DIFF-PROTECTED-PATH` via `--protect-path` and `<repo>/.anti-slop/protected-paths.json`), optional net-LOC/file budgets (`--no-budget`), repeatable `**`-aware path exclusions (`--exclude <glob>`, mirrored as `exclude:` in `action.yml`), optional AI-era structural and architectural checks (`--structural` / `--strict-structural`), plain-English explanations (`--explain`), and approved learned rules (`--learned-rules`).
 - [structural.py](structural.py): Measurable detectors for compounding AI-era slop (`STRUCT-TEST-THEATER`, `STRUCT-SILENT-FALLBACK`, `STRUCT-DUPLICATE-BLOCK`, `STRUCT-DEAD-COMPAT`, `STRUCT-COMMENTED-CODE`, `STRUCT-GOD-FUNCTION`, `STRUCT-GOD-FILE`, `STRUCT-SCOPE-SPRAWL`) plus wired architectural checks from [architecture.py](architecture.py) (`11` Layer B checks total), warning-first by default.
 - [architecture.py](architecture.py): Static Python and JS/TS architectural compounding-slop detectors (`ARCH-CIRCULAR-IMPORT`, `ARCH-SINGLE-IMPL-WRAPPER`, `ARCH-BOUNDARY-SCATTER`), wired automatically into `structural.py`, `diff_check.py --structural`/`--strict-structural`, and `review.py` (`warning` by default, `error` under `--strict-structural`; `0` FPs across 150 OSS commits + `7/7` TP runtime cycles in `hono` HEAD).
 - [review.py](review.py): Plain-English review CLI (`anti-slop review` / `anti-slop-review`) combining `diff_check.py`, `structural.py` (including `architecture.py`), and approved learned rules to explain why experienced engineers flag each issue, how it compounds across future AI turns, what fix prompt to give your AI, and inline evidence references (`--markdown`, `--json`, `--fail-on-warning`), including 3-tier Verification Hierarchy guidance on `STRUCT-TEST-THEATER`.
 - [verify.py](verify.py): Tier 1 live end-to-end and real-artifact verification CLI (`anti-slop verify` / `anti-slop-verify`; full guide in [docs/verify-recipes.md](../docs/verify-recipes.md)). Boots optional background services in isolated POSIX process groups, waits for HTTP/TCP/stdout readiness, runs real `http`, `cli`, and `file` checks, tears down process groups inside `try/finally`, and writes SHA-256 checksums (`.anti-slop/last-verify.json`) validated with `--check-checksum`.
-- [mutate.py](mutate.py): Diff-scoped mutation testing CLI (`anti-slop mutate` / `anti-slop-mutate`) for **Python and JS/TS** (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), inspired by Google Critique ([arXiv:2102.11378](https://arxiv.org/abs/2102.11378)). Copies the target repo into an isolated temporary directory (never touching your working tree), suppresses arid nodes/lines, mutates only changed executable lines across 7 operator families, and reports every surviving mutant with exact `file:line` diffs (`--test-cmd`, `--max-mutants`, `--min-kill-rate`, `--markdown`, `--json`).
-- [learn.py](learn.py): Verified human-gated self-learning loop CLI (`anti-slop learn` / `anti-slop-learn`) implementing `R7` (`capture -> propose -> verify -> approve -> check -> retire`), read-only pattern mining (`anti-slop learn mine [--commits 30] [--stale-days 60] [--json]`, scanning opt-in `<repo>/.anti-slop/telemetry.jsonl` and recent git commits for recurring slop, recommended optional packs, and stale retirement candidates without auto-approving), and curated optional rule library management (`anti-slop learn library list|show|enable`, backed by [library/catalog.json](../library/catalog.json) and [library/README.md](../library/README.md)) with narrowest-layer escalation (`deterministic_check` > `codebase_example` > `prompt_rule`), 3-way automated verification (bad case, valid neighbouring case, existing repo scan), SHA-256-bound human approval, and non-reusable stable IDs (`L-001`, `L-002`, ...).
+- [mutate.py](mutate.py): Diff-scoped mutation testing CLI (`anti-slop mutate` / `anti-slop-mutate`) for **Python and JS/TS** (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), inspired by Google Critique ([arXiv:2102.11378](https://arxiv.org/abs/2102.11378)). Writes mutations to a temporary copy, runs the test command with the caller’s permissions, suppresses arid nodes/lines, mutates only changed executable lines across 7 operator families, and reports every surviving mutant with exact `file:line` diffs (`--test-cmd`, `--max-mutants`, `--min-kill-rate`, `--markdown`, `--json`).
+- [learn.py](learn.py): Rule proposal and approval CLI (`anti-slop learn` / `anti-slop-learn`) implementing `R7` (`capture -> propose -> verify -> approve -> check -> retire`), read-only pattern mining (`anti-slop learn mine [--commits 30] [--stale-days 60] [--json]`, scanning opt-in `<repo>/.anti-slop/telemetry.jsonl` and recent git commits for recurring slop, recommended optional packs, and stale retirement candidates without auto-approving), and curated optional rule library management (`anti-slop learn library list|show|enable`, backed by [library/catalog.json](../library/catalog.json) and [library/README.md](../library/README.md)) with narrowest-layer escalation (`deterministic_check` > `codebase_example` > `prompt_rule`), 3-way automated verification (bad case, valid neighbouring case, existing repo scan), an approval record with the supplied reviewer name and an unkeyed SHA-256 checksum of the verified proposal, and non-reusable stable IDs (`L-001`, `L-002`, ...).
 - [hooks/](hooks/README.md): Portable 3-CLI lifecycle hooks (`anti-slop hook` / `anti-slop-hook`, including `--install claude|antigravity|codex --dry-run` and strictly opt-in zero-code/zero-secret local telemetry to `<repo>/.anti-slop/telemetry.jsonl`) wrapping `gates/diff_check.py` outside the model context window.
 - [model_deltas.json](model_deltas.json): Strictly delta-only per-model harness overlays (`D-AST`, `D-SOL`, `D-OPU`, `D-FAB`, `D-NEO`) with stable IDs, falsification checks, valid neighbouring cases, and effort routing. Keep outside `standard/core.md`.
 - [vale/.vale.ini](vale/.vale.ini): Warning-first Vale configuration implementing the deterministic subset of Cursor `unslop` across [Openers.yml](vale/styles/AntiSlop/Openers.yml), [Closers.yml](vale/styles/AntiSlop/Closers.yml), [ADRStructure.yml](vale/styles/AntiSlop/ADRStructure.yml), [Vocab.yml](vale/styles/AntiSlop/Vocab.yml), and [Phrasing.yml](vale/styles/AntiSlop/Phrasing.yml).
-- [ci-ratchet.yml](ci-ratchet.yml): Opt-in GitHub Actions workflow template showcasing the reusable composite action (`action.yml` / `uses: jremick/anti-slop@v0.9.0`), `uvx`, and vendored script execution across four independent modular jobs (`diff-gate`, `api-config-gate`, `code-hygiene-ratchet`, `prose-vale-ratchet`).
+- [ci-ratchet.yml](ci-ratchet.yml): Opt-in GitHub Actions workflow template showcasing the reusable composite action (`action.yml` / `uses: jremick/anti-slop@v1.0.0-rc.1`), `uvx`, and vendored script execution across four independent modular jobs (`diff-gate`, `api-config-gate`, `code-hygiene-ratchet`, `prose-vale-ratchet`).
 
 ## Quick Usage
 
-### 1. Run in Any External Repository (Unified CLI, Zero-Clone `uvx`, Action, or `pre-commit`)
+### 1. Run in an external repository
 
-`pyproject.toml` exposes the unified `anti-slop` CLI (`review`, `audit`, `diff`, `learn`, `mutate`, `verify`, `hook`, `api`, `skill`) alongside the eight direct console scripts (`anti-slop-diff`, `anti-slop-review`, `anti-slop-audit`, `anti-slop-learn`, `anti-slop-mutate`, `anti-slop-verify`, `anti-slop-hook`, `anti-slop-api`), while root `action.yml` and `.pre-commit-hooks.yaml` enable drop-in CI and local hooks without copying `gates/`:
+`pyproject.toml` exposes the unified `anti-slop` CLI (`review`, `audit`, `diff`, `learn`, `mutate`, `verify`, `hook`, `api`, `skill`) alongside the eight direct console scripts (`anti-slop-diff`, `anti-slop-review`, `anti-slop-audit`, `anti-slop-learn`, `anti-slop-mutate`, `anti-slop-verify`, `anti-slop-hook`, `anti-slop-api`), while root `action.yml` and `.pre-commit-hooks.yaml` enable CI and local hooks.
+
+Install the CLI from the reviewed checkout, then run these commands from the project you want to check. The GitHub Actions and pre-commit examples require the planned `v1.0.0-rc.1` tag. [Installation guide](../README.md#getting-started)
 
 ```bash
 # Plain-English review of current git changes (shortcuts + structural/architectural slop + learned rules)
-uvx --from git+https://github.com/jremick/anti-slop anti-slop review
+anti-slop review
 
 # Compare the diff against the spec with a built-in auditor
-uvx --from git+https://github.com/jremick/anti-slop anti-slop audit --spec-file spec.md --summary-file pr.md --markdown
+anti-slop audit --spec-file spec.md --summary-file pr.md --markdown
 
 # Tier-1 live E2E verification with SHA-256 checksum (recipe or ad-hoc)
-uvx --from git+https://github.com/jremick/anti-slop anti-slop verify --cmd "python3 -m myapp --version" --expect-exit 0 --markdown
-uvx --from git+https://github.com/jremick/anti-slop anti-slop verify --check-checksum
+anti-slop verify --cmd "python3 -m myapp --version" --expect-exit 0 --markdown
+anti-slop verify --check-checksum
 
 # Run fast diff gate on your current git diff (with protected-path locks and repeatable --exclude)
-git diff HEAD | uvx --from git+https://github.com/jremick/anti-slop anti-slop diff --diff - --no-budget --protect-path "docs/decisions/**" --exclude "results/*/artifacts/**"
+git diff --text HEAD -- | anti-slop diff --diff - --no-budget --protect-path "docs/decisions/**" --exclude "results/*/artifacts/**"
 
 # Run diff-scoped mutation testing on your changed Python or JS/TS lines (isolated temp copy)
-uvx --from git+https://github.com/jremick/anti-slop anti-slop mutate --test-cmd "pytest -q"
-uvx --from git+https://github.com/jremick/anti-slop anti-slop mutate --test-cmd "node --test"
+anti-slop mutate --test-cmd "pytest -q"
+anti-slop mutate --test-cmd "node --test"
 
 # Mine recent commits and opt-in local hook telemetry read-only, or browse/enable optional packs
-uvx --from git+https://github.com/jremick/anti-slop anti-slop learn mine --commits 30
-uvx --from git+https://github.com/jremick/anti-slop anti-slop learn library list
-uvx --from git+https://github.com/jremick/anti-slop anti-slop learn library show network-timeouts
-uvx --from git+https://github.com/jremick/anti-slop anti-slop learn library enable network-timeouts --by <your-name> --dry-run
+anti-slop learn mine --commits 30
+anti-slop learn library list
+anti-slop learn library show network-timeouts
+anti-slop learn library enable network-timeouts --by <your-name> --dry-run
 
 # Validate a model/harness JSON config
-uvx --from git+https://github.com/jremick/anti-slop anti-slop api path/to/model-config.json
+anti-slop api path/to/model-config.json
 
 # Install user-level hooks + conversational workflow skill (preview first with --dry-run)
-uvx --from git+https://github.com/jremick/anti-slop anti-slop hook --install claude --dry-run
-uvx --from git+https://github.com/jremick/anti-slop anti-slop skill install claude --dry-run
+anti-slop hook --install claude --dry-run
+anti-slop skill install claude --dry-run
 ```
 
 GitHub Actions (drop-in via `action.yml`; optional opt-in inputs `structural`, `strict-structural`, `explain`, `learned-rules`, and `exclude` default off for backward compatibility):
 
 ```yaml
-- uses: jremick/anti-slop@v0.9.0
+- uses: jremick/anti-slop@v1.0.0-rc.1
   with:
     no-budget: 'true'
     # Optional opt-ins:
@@ -82,7 +84,7 @@ Local `pre-commit` (via `.pre-commit-hooks.yaml`; also exposes opt-in `anti-slop
 ```yaml
 repos:
   - repo: https://github.com/jremick/anti-slop
-    rev: v0.9.0
+    rev: v1.0.0-rc.1
     hooks:
       - id: anti-slop-diff
       # Or opt in to plain-English review (shortcuts + structural/architectural warnings + learned rules):
@@ -101,8 +103,8 @@ Returns `{ok, model, errors, warnings}` in `--json` mode and exits `1` on any `e
 ### 3. Validate Diffs, Files, and PR Descriptions
 
 ```bash
-git diff origin/main...HEAD | python3 -B gates/diff_check.py --diff - --repo-root . --no-budget
-git diff origin/main...HEAD | python3 -B gates/diff_check.py --diff - --repo-root . --no-budget --exclude "results/*/artifacts/**" --exclude "benchmarks/sources/**"
+git diff --text origin/main...HEAD -- | python3 -B gates/diff_check.py --diff - --repo-root . --no-budget
+git diff --text origin/main...HEAD -- | python3 -B gates/diff_check.py --diff - --repo-root . --no-budget --exclude "results/*/artifacts/**" --exclude "benchmarks/sources/**"
 python3 -B gates/diff_check.py --files docs/models.md gates/README.md --repo-root .
 python3 -B gates/diff_check.py --diff pr.diff --allow-test-edit --max-net-loc 400 --max-files 10 --json
 python3 -B gates/diff_check.py --diff pr.diff --allow-test-edit --allow-test-skip --strict-prose --json
@@ -113,7 +115,7 @@ Starting budgets (`--max-net-loc 400`, `--max-files 10`, PR comment cap `<= 10`,
 Engineering-credibility checks in `gates/diff_check.py`:
 
 - `DIFF-PROTECTED-PATH` (`error`): Blocks unauthorized edits, creations, or renames matching `<repo>/.anti-slop/protected-paths.json` or repeatable `--protect-path <glob>` (and automatically self-protects `<repo>/.anti-slop/protected-paths.json` itself), even when `--allow-test-edit` is active; override only with explicit `--allow-protected-edit` (or `ANTI_SLOP_ALLOW_PROTECTED_EDIT=1` in hooks).
-- `DIFF-TEST-SKIP` (`error`): Blocks newly added test-skip/waiver annotations (`@unittest.skip`, `@unittest.skipIf`, `@unittest.skipUnless`, `@pytest.mark.skip`, `@pytest.mark.skipif`, `@pytest.mark.xfail`, `self.skipTest(`, `pytest.skip(`, `it.skip(`, `test.skip(`, `describe.skip(`, `xit(`, `xtest(`) even when `--allow-test-edit` is set; override only with explicit `--allow-test-skip`.
+- `DIFF-TEST-SKIP` blocks newly added unittest and pytest skips and expected failures, JS skip, focus and todo calls (including `fit`, `fdescribe` and `it.only.each`), and explicit test deselection. Configuration checks cover collection clearing in pytest hooks, pytest `addopts` with `-k`, `--ignore` or `--ignore-glob`, conventional Jest and Vitest test exclusion keys, and npm test scripts ending in `|| true`. Authorized waivers require `--allow-test-skip`, including when `--allow-test-edit` is set.
 - `DIFF-SUPPRESSION` (`error`): Flags newly added unjustified lint/type suppressions (bare `# type: ignore` without `[code]` + reason, bare `# noqa` without specific rule code, `@ts-ignore`, bare `@ts-expect-error` without explanation, bare `eslint-disable`/`eslint-disable-next-line` without specific rule + `-- reason`, bare `// nolint` without linter name + reason). Valid scoped suppressions (e.g., `# noqa: E402`, `# type: ignore[arg-type]  # upstream stub`, `// @ts-expect-error -- legacy CJS interop`, `// eslint-disable-next-line no-console -- CLI output`) pass cleanly.
 - `DIFF-SILENT-CATCH` (`error`): Flags newly added Python bare `except:` or broad `except Exception:` / `except BaseException:` handlers whose body only executes `pass`, `...`, or returns `None`/`[]`/`{}`/`False` with no logging or re-raise, plus empty JS/TS `catch (...) {}` blocks. Narrowed exceptions (e.g., `except ProcessLookupError: pass`) and handlers that log or re-raise pass cleanly.
 - `DIFF-DEBUG-LEFTOVER` (`error`): Flags newly added `breakpoint()`, `pdb.set_trace()`, `ipdb.set_trace()`, and JS/TS `debugger;` statements outside strings and comments.
@@ -141,7 +143,9 @@ Mutation runs in a temporary repository copy. The engine skips `.git`, `.venv`, 
 
 The engine selects up to `--max-mutants` (default 24) from changed executable lines. It runs the unmutated test command first. JavaScript mutants must pass `node --check` and erasable TypeScript mutants must parse with Node's built-in `stripTypeScriptTypes`. The default test command uses Python `unittest` or `node --test` for JS/TS-only targets.
 
-The score is confirmed assertion failures divided by confirmed assertion failures plus surviving mutants. The report counts timeouts, parser rejections and other runtime failures separately and gives the scored denominator. A custom test runner must print recognizable assertion diagnostics for failing tests. Exit `0` meets the threshold (default 0.65), `1` falls below it, `2` indicates a setup failure or a run with only unscorable outcomes, and `3` indicates zero selected mutants.
+The score is kills divided by kills plus survivors. A nonzero exit with recognizable runner diagnostics counts as a kill when a test fails an assertion or errors while exercising the mutated code. Timeouts, parser rejections, collection or setup failures, crashes, and unrecognized exits are reported outside that denominator. Exit `0` meets the threshold (default 0.65), `1` falls below it, `2` indicates a setup failure or a run with only unscorable outcomes, and `3` indicates zero selected mutants.
+
+The classifier relies on the test runner’s diagnostics. A reporter that presents a failed setup hook as an ordinary failed test can make the two outcomes indistinguishable.
 
 ### 5. Live E2E Verification & SHA-256 Checksums (`gates/verify.py`)
 
@@ -167,7 +171,7 @@ Load `standard/core.md` alone for the `core-rules` condition. For `model-control
 
 Adopt gates one job at a time rather than enabling a full linter stack on Day 1:
 
-1. **Start with zero-dependency gates:** Enable `diff-gate` (via `uses: jremick/anti-slop@v0.9.0` with `no-budget: 'true'`) and `api-config-gate` from `gates/ci-ratchet.yml`. These require only Python stdlib and catch objective failures (HTTP 400 API traps, silent Fable downgrades, stub placeholders, unauthorized test edits, test-skip waivers, unjustified suppressions, silent broad catches, debug leftovers, hardcoded host paths, chatbot openers/closers, broken local doc paths).
+1. **Start with zero-dependency gates:** Enable `diff-gate` (via `uses: jremick/anti-slop@v1.0.0-rc.1` with `no-budget: 'true'`) and `api-config-gate` from `gates/ci-ratchet.yml`. These require only Python stdlib and catch objective failures (HTTP 400 API traps, silent Fable downgrades, stub placeholders, unauthorized test edits, test-skip waivers, unjustified suppressions, silent broad catches, debug leftovers, hardcoded host paths, chatbot openers/closers, broken local doc paths).
 2. **Add warning-first prose checks:** Enable `prose-vale-ratchet` on changed Markdown files. Only `AntiSlop.Openers` and `AntiSlop.Closers` block by default (`level: error`). `AntiSlop.Vocab`, `AntiSlop.Phrasing`, `AntiSlop.ADRStructure`, and `DIFF-DECORATIVE-EMOJI` default to `warning`.
 3. **Layer stack-specific code ratchets:** Enable only the `code-hygiene-ratchet` tools matching your stack (`ruff`/`vulture` for Python, `knip` for JS/TS, `jscpd` for duplicate blocks) scoped strictly to changed files so legacy debt does not block active PRs.
 

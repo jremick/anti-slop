@@ -26,7 +26,7 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 from gates import diff_check as _dc  # noqa: E402
-from gates.git_diff import git_output, working_tree_diff  # noqa: E402
+from gates.git_diff import branch_diff, read_patch, working_tree_diff  # noqa: E402
 from gates import structural as _struct  # noqa: E402
 
 
@@ -632,10 +632,7 @@ def _collect_git_diff(
         if base_ref is None:
             diff = working_tree_diff(repo_root, include_untracked=include_untracked)
         else:
-            base = git_output(repo_root, "rev-parse", "--verify", "--end-of-options",
-                              f"{base_ref}^{{commit}}").decode().strip()
-            diff = git_output(repo_root, "diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
-                              "--dst-prefix=b/", f"{base}...HEAD", "--").decode(errors="replace")
+            diff = branch_diff(repo_root, base_ref)
     except (OSError, ValueError) as exc:
         return 2, "", str(exc)
     return 0, diff, ""
@@ -717,11 +714,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 )
             else:
                 if args.diff is not None:
-                    diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
+                    diff_text = read_patch(root, args.diff)
                 else:
                     diff_text = ""
                     if base is None and not sys.stdin.isatty():
-                        diff_text = sys.stdin.read()
+                        diff_text = read_patch(root, "-")
                     if not diff_text.strip():
                         rc, diff_text, error = _collect_git_diff(
                             root, base_ref=base, include_untracked=not args.no_untracked,

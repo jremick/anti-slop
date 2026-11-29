@@ -140,6 +140,28 @@ class CrossFamilyAuditTests(unittest.TestCase):
             check=True,
         )
 
+    def test_base_scoped_review_and_audit_require_a_commit(self) -> None:
+        (self.root / ".gitattributes").write_text("*.py -diff\n", encoding="utf-8")
+        (self.root / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "Update"], cwd=self.root, check=True)
+        for collect in (review._collect_git_diff, audit._collect_git_diff):
+            with self.subTest(collector=collect.__module__):
+                rc, diff, error = collect(self.root, base_ref="HEAD~1")
+                self.assertEqual(rc, 0, error)
+                self.assertIn("+VALUE = 2", diff)
+                self.assertEqual(collect(self.root, base_ref="--no-color")[0], 2)
+        with self.assertRaises(audit.AuditConfigError):
+            audit.detect_author_provider(self.root, base_ref="--no-color")
+        for diff_args in ([], ["--diff", "-"]):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(REPO_ROOT / "gates/cli.py"), "audit",
+                 "--spec", "Keep behavior", "--base=--no-color", "--print-prompt", *diff_args],
+                cwd=self.root, input="", capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertIn("Cannot resolve audit base", proc.stderr)
+
     def test_audit_parser_requires_one_complete_consistent_response(self) -> None:
         passed = '{"verdict":"pass","summary":"Matches.","findings":[]}'
         finding = {"code": "SPEC-DROPPED-REQ", "severity": "high", "file": None, "line": None,

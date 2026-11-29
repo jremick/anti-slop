@@ -160,8 +160,16 @@ PY_SKIP_FALLBACK_RES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("pytest.skip()", re.compile(r"\bpytest\.(?:skip|xfail)\s*\(")),
 )
 JS_SKIP_RE = re.compile(
-    r"\b(?:(?:it|test|describe)\.skip(?:\.each)?|xit|xtest|xdescribe)\s*\("
+    r"\b(?:(?:it|test|describe)\s*\.\s*(?:skip|only|todo)(?:\s*\.\s*each)?"
+    r"|(?P<alias>xit|xtest|xdescribe|fit|fdescribe))\s*\("
 )
+PYTEST_CONFIG_SECTIONS = {
+    "pytest.ini": {"pytest"}, ".pytest.ini": {"pytest"}, "tox.ini": {"pytest"},
+    "setup.cfg": {"tool:pytest"}, "pyproject.toml": {"tool.pytest", "tool.pytest.ini_options"},
+    "pytest.toml": {"pytest"}, ".pytest.toml": {"pytest"},
+}
+PYTEST_SELECTION_OPTION = re.compile(r"""(?:^|[\s'",\[])(-k|--ignore(?:-glob)?)(?=[\s'"=,\]]|$)""")
+JS_RUNNER_CONFIG = re.compile(r"(jest|vitest)\.config\.(?:[cm]?[jt]s)$")
 
 PY_TYPE_IGNORE_RE = re.compile(r"#\s*type\s*:\s*ignore\b(.*)$", re.IGNORECASE)
 PY_NOQA_RE = re.compile(r"#\s*noqa\b(.*)$", re.IGNORECASE)
@@ -308,6 +316,12 @@ def _is_code_path(path: str) -> bool:
     return Path(path).suffix.lower() in CODE_EXTENSIONS
 
 
+def _is_test_config(path: str) -> bool:
+    name = Path(path).name
+    return (name in PYTEST_CONFIG_SECTIONS or name in {"conftest.py", "package.json"}
+            or bool(JS_RUNNER_CONFIG.fullmatch(name)))
+
+
 def _is_js_ts_path(path: str) -> bool:
     return Path(path).suffix.lower() in JS_TS_EXTENSIONS
 
@@ -429,8 +443,8 @@ def load_protected_paths(
     repo_root: Optional[Path | str] = None,
     extra_patterns: Optional[Sequence[str]] = None,
 ) -> List[str]:
-    """Project metadata is protected even in repositories without a lock file."""
-    raw_globs = [".anti-slop/**"]
+    """Read explicit protection in addition to the built-in metadata lock."""
+    raw_globs: List[str] = []
     if repo_root is not None:
         cfg_path = Path(repo_root) / DEFAULT_PROTECTED_PATHS_REL
         if cfg_path.is_file():
@@ -483,7 +497,7 @@ def validate_worktree_policy(
             # Query object/index membership directly. Status can omit a missing
             # worktree file marked skip-worktree or assume-unchanged.
             deleted = _policy_git(root, "ls-files", "--cached", "-z", "--", *missing).split(b"\0")
-            deleted += _policy_git(root, "diff", "--cached", "--no-renames", "--diff-filter=D",
+            deleted += _policy_git(root, "diff", "--text", "--cached", "--no-renames", "--diff-filter=D",
                                    "--name-only", "-z", "--", *missing).split(b"\0")
             if baseline:
                 deleted += _policy_git(root, "ls-tree", "-z", "--name-only", baseline,
@@ -543,7 +557,11 @@ def policy_snapshot(
 
 
 def _compile_protected_patterns(globs: Sequence[str]) -> List[Tuple[str, re.Pattern[str]]]:
-    compiled: List[Tuple[str, re.Pattern[str]]] = []
+    # Only the built-in lock exempts the two generated reports. An explicit
+    # project glob, even another ".anti-slop/**", still takes full effect.
+    compiled = [(".anti-slop/**", re.compile(
+        r"^\.anti-slop/(?!(?:last-verify|last-audit)\.json\Z).*\Z", re.DOTALL,
+    ))]
     for raw in globs:
         try:
             pat = _compile_exclude_glob(raw)
@@ -1396,6 +1414,112 @@ def _find_py_hunk_silent_catches(
     return hits
 
 
+def _pytest_hook_skips(source: str) -> Iterator[Tuple[int, str]]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return
+    for hook in tree.body:
+        if not isinstance(hook, ast.FunctionDef):
+            continue
+        if hook.name == "pytest_ignore_collect":
+            for node in ast.walk(hook):
+                if isinstance(node, ast.Return) and isinstance(node.value, ast.Constant) and node.value.value is True:
+                    yield node.lineno, "pytest_ignore_collect returns True"
+        elif hook.name == "pytest_collection_modifyitems":
+            for node in ast.walk(hook):
+                if isinstance(node, ast.Call) and _dotted_name(node.func) == "items.clear":
+                    yield node.lineno, "items.clear()"
+                elif isinstance(node, (ast.Delete, ast.Assign)):
+                    if isinstance(node, ast.Assign) and not (
+                        isinstance(node.value, (ast.List, ast.Tuple)) and not node.value.elts
+                    ):
+                        continue
+                    if any(isinstance(t, ast.Subscript) and _dotted_name(t.value) == "items"
+                           and isinstance(t.slice, ast.Slice) for t in node.targets):
+                        yield node.lineno, "collection item slice removal"
+
+
+def _pytest_addopts_skips(name: str, source: str) -> Iterator[Tuple[int, str]]:
+    in_pytest = in_addopts = False
+    for lineno, raw in enumerate(source.splitlines(), 1):
+        line = raw.partition("#")[0].strip()
+        if not line or line.startswith(";"):
+            continue
+        header = re.fullmatch(r"\[([\w.:-]+)\]", line)
+        if header:
+            in_pytest = header[1] in PYTEST_CONFIG_SECTIONS[name]
+            in_addopts = False
+            continue
+        if in_pytest:
+            assignment = re.match(r"([A-Za-z_][\w.-]*)\s*[:=]\s*(.*)", line)
+            if assignment:
+                in_addopts = assignment[1] == "addopts"
+                line = assignment[2]
+            if in_addopts:
+                option = PYTEST_SELECTION_OPTION.search(line)
+                if option:
+                    yield lineno, f"pytest addopts {option[1]}"
+
+
+def _npm_test_script_skips(source: str) -> Iterator[Tuple[int, str]]:
+    try:
+        package = json.loads(source)
+    except ValueError:
+        return
+    scripts = package.get("scripts") if isinstance(package, dict) else None
+    command = scripts.get("test") if isinstance(scripts, dict) else None
+    if isinstance(command, str) and re.search(r"\|\|\s*true\s*;?\s*$", command):
+        for match in re.finditer(r'"test"\s*:\s*("(?:\\.|[^"\\])*")', source):
+            if json.loads(match[1]) == command:
+                yield source.count("\n", 0, match.start(1)) + 1, "scripts.test masks failure"
+
+
+def _js_config_skips(name: str, source: str) -> Iterator[Tuple[int, str]]:
+    scopes: List[str] = []
+    lines, _ = _scan_c_like_lines(source.splitlines())
+    code = "\n".join(lines)
+    tokens = r"\btest\s*:\s*\{|\b(?:exclude|testPathIgnorePatterns)\s*:(?!\s*\[\s*\])|[{}]"
+    for token in re.finditer(tokens, code):
+        key = token[0].partition(":")[0].strip()
+        if key in ("test", "{"):
+            scopes.append(key)
+        elif key == "}":
+            if scopes:
+                scopes.pop()
+        elif (name.startswith("jest.") and key == "testPathIgnorePatterns"
+              or name.startswith("vitest.") and key == "exclude" and scopes[-1:] == ["test"]):
+            yield code.count("\n", 0, token.start()) + 1, key
+
+
+def _js_test_skip_lines(source: str) -> Iterator[Tuple[int, str]]:
+    code_lines, _ = _scan_c_like_lines(source.splitlines())
+    last_token = ""
+    for lineno, line in enumerate(code_lines, 1):
+        for match in JS_SKIP_RE.finditer(line):
+            prefix = line[:match.start()].rstrip() or last_token
+            if match["alias"] and prefix.endswith("."):
+                continue
+            if match.start() and line[match.start() - 1] == "$":
+                continue
+            yield lineno, match[0].strip()
+            break
+        if line.strip():
+            last_token = line.rstrip()[-1]
+
+
+def _test_config_skips(name: str, source: str) -> Iterator[Tuple[int, str]]:
+    """Yield explicit selection changes in conventional runner configuration."""
+    if name == "conftest.py":
+        yield from _pytest_hook_skips(source)
+    elif name in PYTEST_CONFIG_SECTIONS:
+        yield from _pytest_addopts_skips(name, source)
+    elif name == "package.json":
+        yield from _npm_test_script_skips(source)
+    elif JS_RUNNER_CONFIG.fullmatch(name):
+        yield from _js_config_skips(name, source)
+
+
 def check_test_skips_in_source(
     rel_path: str,
     source: str,
@@ -1403,9 +1527,16 @@ def check_test_skips_in_source(
     added_lines: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Detect test-skip/waiver annotations in Python or JS/TS test source text."""
-    if not _is_test_file(rel_path):
-        return []
     errors: List[Dict[str, Any]] = []
+    for lineno, label in _test_config_skips(Path(rel_path).name, source):
+        if added_lines is None or lineno in added_lines:
+            errors.append(_finding(
+                code="DIFF-TEST-SKIP", severity="error", file=rel_path, line=lineno,
+                message=f"{rel_path}:{lineno} changes test selection or enforcement ({label}).",
+                remediation="Run the full suite or pass --allow-test-skip for an authorized waiver.",
+            ))
+    if not _is_test_file(rel_path):
+        return errors
     suffix = Path(rel_path).suffix.lower()
 
     if suffix == ".py":
@@ -1447,22 +1578,19 @@ def check_test_skips_in_source(
         return errors
 
     if _is_js_ts_path(rel_path):
-        code_only, _ = _scan_c_like_lines(source.splitlines())
-        for lineno, code_line in enumerate(code_only, start=1):
+        for lineno, label in _js_test_skip_lines(source):
             if added_lines is not None and lineno not in added_lines:
                 continue
-            m = JS_SKIP_RE.search(code_line)
-            if m:
-                errors.append(
-                    _finding(
-                        code="DIFF-TEST-SKIP",
-                        severity="error",
-                        file=rel_path,
-                        line=lineno,
-                        message=f"{rel_path}:{lineno} adds test-skip/waiver call '{m.group(0).strip()}'.",
-                        remediation="Fix the underlying failure instead of skipping tests, or pass --allow-test-skip if explicitly authorized.",
-                    )
+            errors.append(
+                _finding(
+                    code="DIFF-TEST-SKIP",
+                    severity="error",
+                    file=rel_path,
+                    line=lineno,
+                    message=f"{rel_path}:{lineno} adds test-skip/waiver call '{label}'.",
+                    remediation="Fix the underlying failure instead of skipping tests, or pass --allow-test-skip if explicitly authorized.",
                 )
+            )
     return errors
 
 
@@ -2069,7 +2197,8 @@ def _check_code_credibility_in_hunks(
     allow_test_skip: bool = False,
 ) -> None:
     path = file_entry["path"]
-    if not path or file_entry["is_deleted"] or not _is_code_path(path):
+    is_code = _is_code_path(path)
+    if not path or file_entry["is_deleted"] or not (is_code or _is_test_config(path)):
         return
 
     added_line_numbers: Set[int] = {ln for ln, _ in file_entry["added_lines"]}
@@ -2082,23 +2211,17 @@ def _check_code_credibility_in_hunks(
         if disk_path.is_file():
             disk_source = disk_path.read_text(encoding="utf-8")
 
+    def source_findings(source: str, added: Set[int]) -> List[Dict[str, Any]]:
+        findings = [] if allow_test_skip else check_test_skips_in_source(path, source, added_lines=added)
+        if is_code:
+            findings.extend(check_suppressions_in_source(path, source, added_lines=added))
+            findings.extend(check_silent_catches_in_source(path, source, added_lines=added))
+            findings.extend(check_debug_leftovers_in_source(path, source, added_lines=added))
+            findings.extend(check_host_paths(source, source=path, added_lines=added))
+        return findings
+
     if disk_source is not None:
-        if not allow_test_skip and _is_test_file(path):
-            errors.extend(
-                check_test_skips_in_source(path, disk_source, added_lines=added_line_numbers)
-            )
-        errors.extend(
-            check_suppressions_in_source(path, disk_source, added_lines=added_line_numbers)
-        )
-        errors.extend(
-            check_silent_catches_in_source(path, disk_source, added_lines=added_line_numbers)
-        )
-        errors.extend(
-            check_debug_leftovers_in_source(path, disk_source, added_lines=added_line_numbers)
-        )
-        errors.extend(
-            check_host_paths(disk_source, source=path, added_lines=added_line_numbers)
-        )
+        errors.extend(source_findings(disk_source, added_line_numbers))
         return
 
     # Hunk-only fallback when disk file is unavailable: run the same source
@@ -2119,23 +2242,7 @@ def _check_code_credibility_in_hunks(
         hunk_text = "\n".join(text for _, _, text in visible)
         line_map = {i + 1: lineno for i, (_, lineno, _) in enumerate(visible)}
 
-        raw_findings: List[Dict[str, Any]] = []
-        if not allow_test_skip and _is_test_file(path):
-            raw_findings.extend(
-                check_test_skips_in_source(path, hunk_text, added_lines=added_1based)
-            )
-        raw_findings.extend(
-            check_suppressions_in_source(path, hunk_text, added_lines=added_1based)
-        )
-        raw_findings.extend(
-            check_silent_catches_in_source(path, hunk_text, added_lines=added_1based)
-        )
-        raw_findings.extend(
-            check_debug_leftovers_in_source(path, hunk_text, added_lines=added_1based)
-        )
-        raw_findings.extend(
-            check_host_paths(hunk_text, source=path, added_lines=added_1based)
-        )
+        raw_findings = source_findings(hunk_text, added_1based)
         errors.extend(_remap_finding_lines(raw_findings, path, line_map))
 
 
@@ -2977,10 +3084,10 @@ def check_files(
             continue
 
         text = disk_path.read_text(encoding="utf-8")
+        if not allow_test_skip and (_is_test_file(rel) or _is_test_config(rel)):
+            errors.extend(check_test_skips_in_source(rel, text))
         if _is_code_path(rel):
             _check_code_stubs_in_file(rel, text, errors)
-            if not allow_test_skip and _is_test_file(rel):
-                errors.extend(check_test_skips_in_source(rel, text))
             errors.extend(check_suppressions_in_source(rel, text))
             errors.extend(check_silent_catches_in_source(rel, text))
             errors.extend(check_debug_leftovers_in_source(rel, text))
@@ -3203,13 +3310,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 strict_structural=args.strict_structural, exclude=args.exclude,
                 protect_paths=args.protect_paths, allow_protected_edit=args.allow_protected_edit,
             )
-            if args.diff is not None:
-                diff_text = sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
+            if args.diff is not None or (not target_files and pr_body is None and not sys.stdin.isatty()):
+                _ensure_repo_package_path()
+                from gates.git_diff import read_patch
+                diff_text = read_patch(Path(args.repo_root), args.diff if args.diff is not None else "-")
                 result = check_diff(diff_text, max_net_loc=effective_max_net_loc, **options)
             elif target_files or pr_body is not None:
                 result = check_files(target_files, **options)
-            elif not sys.stdin.isatty():
-                result = check_diff(sys.stdin.read(), max_net_loc=effective_max_net_loc, **options)
             else:
                 parser.error("Provide --diff, --files / PATH, --pr-body/--pr-body-file, or pipe a unified diff on stdin.")
     except (OSError, ValueError) as exc:

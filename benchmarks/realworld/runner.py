@@ -306,7 +306,7 @@ def verify_workflow(case, mirror, evidence):
     if not chain or chain[0]["path"] != evidence["workflow"]:
         raise ReplayError("Test command chain must begin at the pinned CI workflow")
     for pointer in chain:
-        lines = git("show", ci["sha"] + ":" + pointer["path"], cwd=mirror).decode().splitlines()
+        lines = git("show", "--end-of-options", ci["sha"] + ":" + pointer["path"], "--", cwd=mirror).decode().splitlines()
         line = pointer["line"]
         if not 1 <= line <= len(lines) or not pointer["literal"] or pointer["literal"] not in lines[line-1]:
             raise ReplayError("Pinned workflow does not contain the identified test command")
@@ -328,7 +328,7 @@ def revisions(case, mirror, cache, row, workflow):
         row["ci_test_definition"] = verify_workflow(case, mirror, workflow)
     if case["fix_sha"]:
         git("merge-base", "--is-ancestor", head, case["fix_sha"], cwd=mirror)
-    diff = git("diff", "--no-ext-diff", "--no-textconv", "--binary", parent, head, cwd=mirror)
+    diff = git("diff", "--binary", "--text", "--no-ext-diff", "--no-textconv", "--end-of-options", parent, head, "--", cwd=mirror)
     row["diff_sha256"] = hashlib.sha256(diff).hexdigest()
     return diff.decode("utf-8", errors="replace")
 

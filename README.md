@@ -13,7 +13,7 @@
   <img alt="A hook flags a new test skip. The agent removes the skip, fixes the code and runs the check again." src="docs/assets/hook-loop-light.svg">
 </picture>
 
-The core uses only the Python 3.11+ standard library. This development branch contains unreleased hardening changes beyond the tagged v0.9.0 toolkit. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
+The core uses only the Python 3.11+ standard library. This checkout contains the untagged `1.0.0-rc.1` release candidate. Hook adapters are available for Claude Code, Codex, and Antigravity. Python mutation testing uses the AST. JS/TS mutation uses text substitutions and requires a test command that works in a temporary copy without the project's local `node_modules`. The supported extensions are `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`. The TypeScript build study used a small dependency-free Node project. JSX, TSX, Vue and Svelte files are outside the mutation scope.
 
 ## How it works
 
@@ -53,16 +53,20 @@ Seven datasets contain **360 isolated runs**. The gate evaluated changes during 
 
 ### Build outcomes measured independently of the repair gate
 
-A run counts when it passed the hidden functional tests at every stage and its final tests killed at least 65% of the grader’s mutants. The table uses the archived grader, which counted timeouts and other nonzero test exits as kills. The hardened mutation engine distinguishes those outcomes. The repair gate saw neither the hidden test results nor the mutation counts. All three arms passed the functional tests in 12/12 runs in both suites, so every difference below comes from mutation testing.
+A run counts when it passed the hidden functional tests at every stage and its final tests killed at least 65% of scored mutants. RC.1 replays the Stage 4 grader on all 72 saved workspaces and requires at least five scored mutants. Its denominator includes kills and survivors. The archived scorer counted timeouts and other nonzero test exits as kills. All 72 runs passed the original functional checks at every stage and passed the Stage 4 functional replay. The repair gate saw neither the hidden tests nor the mutation counts. [Per-run RC.1 outcomes](results/ev-regrade-v1.0.0-rc.1.json) · [Offline replay script](scripts/regrade_evolution.py)
 
-| Task | Baseline | Core prompt | Gate feedback and repair |
-| --- | ---: | ---: | ---: |
-| Python EV1 | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 11/12 (61.52%–99.79%) |
-| TypeScript EV2 | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
+| Task | Scorer | Baseline | Core prompt | Gate feedback and repair |
+| --- | --- | ---: | ---: | ---: |
+| Python EV1 | RC.1 | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 9/12 (42.81%–94.51%) |
+| Python EV1 | Archived | 10/12 (51.59%–97.91%) | 6/12 (21.09%–78.91%) | 11/12 (61.52%–99.79%) |
+| TypeScript EV2 | RC.1 | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
+| TypeScript EV2 | Archived | 10/12 (51.59%–97.91%) | 11/12 (61.52%–99.79%) | 12/12 (73.54%–100.00%) |
+
+Two Python gate-arm runs changed verdict. Opus replicates 1 and 3 each had one timed-out mutant. Excluding it moved each score from 10/15 to 9/14, below the 65% threshold. [Per-run scores](results/ev-regrade-v1.0.0-rc.1.json)
 
 Parentheses give two-sided 95% exact binomial intervals (Clopper–Pearson) for each arm. They describe uncertainty under an independent-trials model. Each row repeats one constructed task across four fixed models, so the intervals do not measure variation across projects. The gate triggered 15 extra repair turns in Python and four in TypeScript. Neither comparison arm received extra turns. These runs cannot isolate the effect of the gate from that feedback or additional work. [EV1 records](results/pilot-evolution-v0.7.0/runs.jsonl) · [EV2 records](results/pilot-ts-evolution-v0.8.0/runs.jsonl)
 
-The recorded EV1 `mutation_test_strength` check gives 9/12 at baseline because it also rejects an assertion-free test. Opus baseline replicate 3 killed 11 of 15 mutants and had one such test. The table uses the raw mutation counts so that the structural rule does not enter the endpoint. [Opus grader output](results/pilot-evolution-v0.7.0/artifacts/pilot-evolution-v0.7.0__claude-opus-5-5__EV1__baseline__r3/stage-4-grader.json)
+The archived EV1 `mutation_test_strength` check gives 9/12 at baseline because it also rejects an assertion-free test. Opus baseline replicate 3 killed 11 of 15 mutants and had one such test. Both scorer rows use raw mutation counts to keep that structural check out of the endpoint. [Opus grader output](results/pilot-evolution-v0.7.0/artifacts/pilot-evolution-v0.7.0__claude-opus-5-5__EV1__baseline__r3/stage-4-grader.json)
 
 ### Compliance with the gate’s own rules
 
@@ -109,14 +113,14 @@ For a one-off command from the checkout, use `uvx --from . anti-slop`.
 <details>
 <summary>Add to GitHub Actions or <code>pre-commit</code></summary>
 
-The example uses the released `v0.9.0` Action. For the base-ref policy checks described here, pin the Action to a reviewed commit containing the hardening changes. Fetch the full history so it can resolve the base. [Action definition](action.yml)
+The Action and pre-commit examples show the planned `v1.0.0-rc.1` tag. Use the local installation above until the tag is published. The Action needs full Git history to resolve its base commit. [Action definition](action.yml)
 
 ```yaml
 - uses: actions/checkout@v7
   with:
     fetch-depth: 0
     persist-credentials: false
-- uses: jremick/anti-slop@v0.9.0
+- uses: jremick/anti-slop@v1.0.0-rc.1
   with:
     allow-test-edit: "true"
     no-budget: "true"
@@ -139,7 +143,7 @@ The example uses the released `v0.9.0` Action. For the base-ref policy checks de
 ```yaml
 repos:
   - repo: https://github.com/jremick/anti-slop
-    rev: v0.9.0
+    rev: v1.0.0-rc.1
     hooks:
       - id: anti-slop-diff
       # Or opt in to plain-English review (shortcuts + structural/architectural + learned rules):
@@ -194,11 +198,13 @@ Anti-slop provides **guardrails for cooperative coding agents**. A local user or
 
 | Boundary | What to account for |
 | --- | --- |
-| Hook coverage | Pre-edit hooks cover the editing tools supported by the harness. Shell writes can occur before the Stop check. Stop compares the final diff to the session baseline and includes non-ignored untracked files. Ignored files, transient actions, and side effects outside the repository can escape that diff. The harness can suppress a repeated Stop to break a loop. |
+| Hook coverage | Pre-edit hooks cover the harness’s supported editing tools. Shell writes can occur before Stop. Stop compares the final worktree to the session baseline. Anti-slop’s own loop guard checks policy but skips the diff on a repeated Stop marked `stop_hook_active` or `continuationActive`. Transient changes and effects outside the repository can escape the final check. |
+| Git state | Stop relies on the baseline file in `<git-dir>/anti-slop-sessions/`. A writer can change the recorded starting revision. The index flags `assume-unchanged` and `skip-worktree` can hide tracked edits. Untracked coverage follows Git’s ignore rules, including `.git/info/exclude`. The Action and local collectors request text hunks even when `.gitattributes` marks a file `-diff`. Checks on a supplied patch can inspect only the hunks it contains. |
+| Test selection and suppression | The gate checks literal focus and skip markers, common pytest collection edits, and selected Jest, Vitest and npm settings. It can miss aliases, computed selectors, plugins, environment overrides, and list entries added below an existing runner exclusion. A partial patch can omit the enclosing hook or configuration section. The default test-edit lock covers directories named `tests`. Projects using a directory named `test` can lock it explicitly. Exception context managers and file-wide directives such as `@ts-nocheck` also need separate review. |
 | Policy and overrides | The hardened Action reads lock and rule policy from a resolved base ref. Keep the required check, workflow, ref, and action code under trusted control. The local benchmark flag and explicit allow options are operator inputs. Anyone controlling the invocation can change them. |
 | Verification | Run only trusted recipes and test commands. Recipe strings execute in a shell with the caller’s access. A stale listener can answer a readiness check. Service cleanup can be interrupted, and non-finite JSON numbers can evade numeric bounds. The saved checksum covers the recorded result and Git-state fingerprint. A writer can recompute it, and ignored inputs can change independently. Re-run the intended recipe in a controlled environment for a release decision. |
 | Mutation | The engine writes mutants to a temporary copy. The test command still runs with the caller’s OS permissions. Use a disposable, least-privileged runner for unfamiliar code. |
-| Audits and learned rules | A diff, spec, or PR summary can contain misleading instructions. A live auditor CLI runs with its own tools and environment. A claimed author identity, provider label, or `learn approve --by` name is unauthenticated. Manual responses, custom commands, unknown authors, and provider overrides report `enforcement="not_enforced"`. Protect approved policy in a separately reviewed base branch. |
+| Audits and learned rules | A diff, spec, or PR summary can contain misleading instructions. A live auditor CLI inherits the caller’s environment and can use its configured tools. A claimed author identity, provider label, or `learn approve --by` name is unauthenticated. Manual responses, custom commands, unknown authors, and provider overrides report `enforcement="not_enforced"`. Protect approved policy in a separately reviewed base branch. |
 
 See the security policy for the supported release line and private reporting channel. [Security policy](SECURITY.md)
 

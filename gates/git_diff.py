@@ -1,8 +1,15 @@
 """Git patch collection shared by working-tree review and harness hooks."""
 
+import codecs
 import os
+import re
 from pathlib import Path
 import subprocess
+import sys
+
+
+# Source remains reviewable even when the repository labels it binary.
+PATCH_OPTIONS = ("--text", "--no-ext-diff", "--no-textconv", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 def git_output(root: Path, *args: str, input_bytes: bytes | None = None) -> bytes:
@@ -10,6 +17,87 @@ def git_output(root: Path, *args: str, input_bytes: bytes | None = None) -> byte
     if result.returncode:
         raise ValueError(result.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
     return result.stdout
+
+
+# Only known binary asset formats qualify. A source file, an SVG or a text
+# file with a misleading asset extension must still supply reviewable lines.
+_BINARY_SIGNATURES = {
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".gif": (b"GIF87a", b"GIF89a"), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",),
+    ".bmp": (b"BM",), ".ico": (b"\0\0\x01\0",), ".pdf": (b"%PDF-",),
+    ".zip": (b"PK\x03\x04", b"PK\x05\x06"), ".gz": (b"\x1f\x8b\x08",),
+    ".woff": (b"wOFF",), ".woff2": (b"wOF2",), ".wasm": (b"\0asm",),
+}
+
+
+def _asset_side(root: Path, raw_name: bytes, oid: bytes) -> bool:
+    name = raw_name.split(b"\t", 1)[0]
+    if name == b"/dev/null":
+        return True
+    if name.startswith(b'"') and name.endswith(b'"'):
+        name = codecs.escape_decode(name[1:-1])[0]
+    if not name.startswith((b"a/", b"b/")):
+        return False
+    path = Path(os.fsdecode(name[2:]))
+    suffix = path.suffix.lower()
+    if suffix not in _BINARY_SIGNATURES and suffix not in {".webp", ".bin"}:
+        return False
+    # A commit or the index has the exact blob. A working-tree blob can have
+    # an ID without being stored in Git's object database yet.
+    with subprocess.Popen(["git", "cat-file", "blob", oid.decode("ascii")], cwd=root,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        sample = proc.stdout.read(512)
+        proc.stdout.close()
+    if not sample and proc.returncode:
+        candidate = root / path
+        try:
+            if path.is_absolute() or ".." in path.parts or candidate.resolve() != candidate or not candidate.is_file():
+                return False
+            with candidate.open("rb") as src:
+                sample = src.read(512)
+        except OSError:
+            return False
+    if suffix == ".bin":
+        control_bytes = sum(c < 32 and c not in (9, 10, 13) for c in sample)
+        return b"\0" in sample and control_bytes * 10 >= len(sample)
+    if suffix == ".webp":
+        return sample.startswith(b"RIFF") and sample[8:12] == b"WEBP"
+    return sample.startswith(_BINARY_SIGNATURES[suffix])
+
+
+def readable_patch(root: Path, patch: bytes) -> str:
+    """Keep binary path/mode/rename metadata but omit confirmed binary asset hunks."""
+    root = root.resolve()
+    blocks = re.split(rb"(?m)(?=^diff --git )", patch)
+    for i, block in enumerate(blocks):
+        header, hunk, _ = block.partition(b"\n@@ ")
+        if not hunk:
+            continue
+        paths = re.search(rb"(?m)^--- (.+)\n\+\+\+ (.+)$", header)
+        index = re.search(rb"(?m)^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: |$)", header)
+        if paths and index and all(_asset_side(root, name, oid) for name, oid in zip(paths.groups(), index.groups())):
+            blocks[i] = header + b"\nBinary asset content omitted.\n"
+    return b"".join(blocks).decode(errors="replace")
+
+
+def read_patch(root: Path, source: str) -> str:
+    if source == "-":
+        data = getattr(sys.stdin, "buffer", sys.stdin).read()
+        if isinstance(data, str):
+            data = data.encode("utf-8", errors="surrogateescape")
+    else:
+        data = Path(source).read_bytes()
+    return readable_patch(root, data)
+
+
+def resolve_commit(root: Path, ref: str) -> str:
+    """Return a commit object ID before interpolating an input ref into a Git range."""
+    return git_output(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode().strip()
+
+
+def branch_diff(root: Path, ref: str) -> str:
+    base = resolve_commit(root, ref)
+    return readable_patch(root, git_output(root, "diff", *PATCH_OPTIONS, f"{base}...HEAD", "--"))
 
 
 def head_or_empty_tree(root: Path) -> str:
@@ -26,13 +114,12 @@ def working_tree_diff(
     repo_root: Path, *, staged_only: bool = False, baseline: str | None = None, include_untracked: bool = True,
 ) -> str:
     """Compare the working tree to a revision, including nonignored untracked files by default."""
-    options = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]
     if staged_only:
-        return git_output(repo_root, "diff", "--cached", *options).decode(errors="replace")
+        return readable_patch(repo_root, git_output(repo_root, "diff", "--cached", *PATCH_OPTIONS, "--"))
     base = baseline or head_or_empty_tree(repo_root)
-    chunks = [git_output(repo_root, "diff", *options, base, "--")]
+    chunks = [git_output(repo_root, "diff", *PATCH_OPTIONS, "--end-of-options", base, "--")]
     if not include_untracked:
-        return chunks[0].decode(errors="replace")
+        return readable_patch(repo_root, chunks[0])
     untracked = git_output(repo_root, "ls-files", "--others", "--exclude-standard", "-z")
     for raw_path in untracked.split(b"\0"):
         if not raw_path:
@@ -43,10 +130,10 @@ def working_tree_diff(
             chunks.append(f"diff --git a/{path} b/{path}\n".encode())
             continue
         proc = subprocess.run(
-            ["git", "diff", "--no-index", *options, "--", os.devnull, path],
+            ["git", "diff", "--no-index", *PATCH_OPTIONS, "--", os.devnull, path],
             capture_output=True, cwd=repo_root,
         )
         if proc.returncode not in (0, 1):
             raise ValueError(proc.stderr.decode(errors="replace") or f"Cannot diff untracked file {path}")
         chunks.append(proc.stdout)
-    return b"".join(chunks).decode(errors="replace")
+    return readable_patch(repo_root, b"".join(chunks))

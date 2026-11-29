@@ -53,6 +53,54 @@ def _node_supports_native_ts() -> bool:
 
 
 class MutateUnitTests(unittest.TestCase):
+    def test_runner_diagnostics_classify_completed_mutants(self) -> None:
+        cases = [
+            (0, "1 passed", "survived"),
+            (1, "TypeError: not callable\nFAILED (errors=1)", "killed"),
+            (1, "ERROR: test_reply (test_api.API.test_reply)\nImportError: bad branch\nFAILED (errors=1)", "killed"),
+            (1, "E   ModuleNotFoundError: missing\nFAILED test_api.py::test_query\n1 failed", "killed"),
+            (1, "not ok 1 - computed\n  failureType: 'testCodeFailure'\n  code: 'ERR_MODULE_NOT_FOUND'", "killed"),
+            (1, "ℹ fail 1\ntest at foo.mjs:1:43\n✖ body (2ms)\n  code: 'ERR_MODULE_NOT_FOUND'", "killed"),
+            (2, "FAILED test_api.py::test_call - TypeError\n1 failed in 0.01s", "killed"),
+            (1, "=== 1 failed, 4 passed in 0.03s ===", "killed"),
+            (1, "1 failed", "killed"),
+            (2, "AssertionError: bad result\nmake: *** [test] Error 1", "killed"),
+            (1, "expect(received).toBe(expected) // Object.is equality", "killed"),
+            (1, "Tests:       1 failed, 3 passed, 4 total", "killed"),
+            (1, "      Tests  1 failed | 3 passed (4)", "killed"),
+            (3, "  3 failing\n  1) calculates a price:", "killed"),
+            (1, "not ok 1 - calculates a price", "killed"),
+            (1, "ℹ fail 1", "killed"),
+            (1, "\x1b[31m# fail 1\x1b[0m", "killed"),
+            (1, "0 failed, 1 skipped", "runtime_error"),
+            (-9, "not ok 1 - calculates a price", "runtime_error"),
+            (137, "Tests: 1 failed", "runtime_error"),
+            (1, "# FATAL ERROR: Reached heap limit Allocation failed\n# fail 1", "runtime_error"),
+            (1, "  signal: 'SIGABRT'\n# fail 1", "runtime_error"),
+            (1, "A jest worker process was terminated by another process: signal=SIGKILL\nTests: 1 failed", "runtime_error"),
+            (1, "failureType: 'hookFailed'\n# fail 1", "runtime_error"),
+            (1, "  at TestHook.run (node:internal/test_runner/test:1402:20)\nℹ fail 1", "runtime_error"),
+            (1, "ℹ fail 1\ntest at foo.mjs:1:1\n✖ foo.mjs (20ms)\n  'test failed'", "runtime_error"),
+            (1, "  exitCode: 1\n  signal: ~\n  error: 'test failed'\n# fail 1", "runtime_error"),
+            (1, "⎯⎯ Failed Suites 1 ⎯⎯\nAssertionError: failed to load", "runtime_error"),
+            (1, "  code: 'ERR_MODULE_NOT_FOUND'\nnot ok 1 - test/api.js", "runtime_error"),
+            (1, "SyntaxError: invalid syntax\nFAILED (errors=1)", "runtime_error"),
+            (1, "ImportError: Failed to import test module: test_x\nFAILED (errors=1)", "runtime_error"),
+            (2, "___ ERROR collecting test_x.py ___\nAssertionError: bad environment\n1 error", "runtime_error"),
+            (2, "ERROR test_x.py\n!!! Interrupted: 1 error during collection !!!\n1 error in 0.04s", "runtime_error"),
+            (1, "E                                                                        [100%]\n1 error in 0.00s", "runtime_error"),
+            (1, "___ ERROR at setup of test_call ___\nAssertionError: bad fixture\n1 error", "runtime_error"),
+            (1, "  File \"test_x.py\", line 5, in setUp\nTypeError: bad fixture\nFAILED (errors=1)", "runtime_error"),
+            (1, "Test suite failed to run\nTests: 1 failed", "runtime_error"),
+            (1, '  1 failing\n  1) "before all" hook for "calculates":', "runtime_error"),
+            (1, "  failureType: 'testTimeoutFailure'\n# fail 1", "timeout"),
+            (1, "  'test timed out after 30ms'", "timeout"),
+            (1, "Unknown runner exit", "runtime_error"),
+        ]
+        for code, output, expected in cases:
+            with self.subTest(code=code, output=output):
+                self.assertEqual(mutate.classify_test_exit(code, output), expected)
+
     def test_parse_file_target_spec(self) -> None:
         self.assertEqual(mutate.parse_file_target_spec("src/calc.py"), ("src/calc.py", None))
         self.assertEqual(mutate.parse_file_target_spec("src/calc.py:12"), ("src/calc.py", {12}))
@@ -373,6 +421,64 @@ class MutateIntegrationCliTests(unittest.TestCase):
                 self.assertEqual(result["summary"]["scored"], 0)
                 self.assertIsNone(result["summary"]["kill_rate"])
                 self.assertNotIn("were killed", mutate.format_mutation_report(result))
+
+    def test_runtime_exception_in_test_counts_under_a_wrapped_unittest(self) -> None:
+        (self.root / "calc.py").write_text("def price(x):\n    return x + 1\n")
+        (self.root / "test_price.py").write_text(
+            "import unittest\nfrom calc import price\n\n"
+            "class Price(unittest.TestCase):\n"
+            "    def test_price_is_numeric(self):\n"
+            "        self.assertEqual(price(1) + 1, 3)\n"
+        )
+        # Like make, this wrapper translates any failed target into exit 2.
+        wrapper = ("import unittest, sys\n"
+                   "suite = unittest.defaultTestLoader.discover('.')\n"
+                   "sys.exit(0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 2)")
+        result = mutate.run_diff_mutation(
+            self.root, {"calc.py": None}, test_cmd=[sys.executable, "-c", wrapper],
+        )
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertTrue(any("return None" in m["mutated_line"] for m in result["killed_mutants"]))
+        self.assertEqual(result["summary"]["runtime_errors"], 0)
+
+    def test_constructor_exception_in_fixture_counts_but_fixture_failure_does_not(self) -> None:
+        (self.root / "service.py").write_text(
+            "class Service:\n"
+            "    def __init__(self, qty):\n"
+            "        if qty != 1:\n"
+            "            raise TypeError('bad quantity')\n"
+        )
+        fixture = self.root / "test_service.py"
+        template = (
+            "import unittest\nfrom service import Service\n\n"
+            "class ServiceTest(unittest.TestCase):\n"
+            "    def setUp(self):\n"
+            "{setup}\n"
+            "    def test_service(self):\n"
+            "        self.assertIsInstance(self.service, Service)\n"
+        )
+        unavailable = ("        try:\n            self.service = Service(1)\n"
+                       "        except TypeError:\n            self.service = None\n"
+                       "        if self.service is None:\n            raise RuntimeError('fixture unavailable')")
+        for setup, expected in [
+            ("        self.service = Service(1)", "killed"),
+            (unavailable, "runtime_errors"),
+        ]:
+            fixture.write_text(template.format(setup=setup))
+            with self.subTest(expected=expected):
+                result = mutate.run_diff_mutation(self.root, {"service.py": {3}}, max_mutants=1)
+                self.assertTrue(result["baseline"]["passed"], result)
+                self.assertEqual(result["summary"][expected], 1, result)
+
+        # The same mutant also breaks a test body. Its failure must count even
+        # when the other named test still reports its unavailable fixture.
+        fixture.write_text(template.format(setup=unavailable) +
+                           "\nclass Independent(unittest.TestCase):\n"
+                           "    def test_constructor(self):\n"
+                           "        try:\n            Service(1)\n"
+                           "        except TypeError:\n            self.fail('rejected a valid quantity')\n")
+        result = mutate.run_diff_mutation(self.root, {"service.py": {3}}, max_mutants=1)
+        self.assertEqual(result["summary"]["killed"], 1, result)
 
     def test_timeout_stops_test_worker_and_posix_descendants(self) -> None:
         child = ("import time; from pathlib import Path; Path('ready').touch(); "

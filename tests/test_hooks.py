@@ -165,6 +165,54 @@ class RunDiffGateHookTests(unittest.TestCase):
                               "tool_input": {"file_path": "../src/app.py"}})
         self.assertEqual(self._run_hook("--stdin-tool-json", stdin_text=allowed).returncode, 0)
 
+    def test_verify_then_stop_accepts_outputs_and_blocks_policy_edits(self) -> None:
+        metadata = self.repo / ".anti-slop"
+        (metadata / "learned").mkdir(parents=True)
+        lock = metadata / "protected-paths.json"
+        rules = metadata / "learned/rules.json"
+        lock.write_text(json.dumps({"protected_paths": ["SPEC.md"]}))
+        rules.write_text(json.dumps({"schema_version": 1, "next_id": 2,
+                                     "rules": [{"id": "L-001", "status": "captured"}]}))
+        _git(self.repo, "add", ".anti-slop")
+        _git(self.repo, "commit", "-qm", "enable policy")
+        session = json.dumps({"session_id": "release", "cwd": str(self.repo)})
+        start = self._run_hook("--session-start", stdin_text=session)
+        self.assertEqual(start.returncode, 0, start.stderr)
+
+        verify = subprocess.run(
+            [sys.executable, "-B", "-m", "gates.cli", "verify", "--repo-root", str(self.repo),
+             "--file", "src/app.py"], cwd=REPO_ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        self.assertTrue((metadata / "last-verify.json").is_file())
+        stop_args = ("--require-session", "--no-budget")
+        first_stop = self._run_hook(*stop_args, stdin_text=session)
+        self.assertEqual(first_stop.returncode, 0, first_stop.stderr)
+
+        (metadata / "last-audit.json").write_text("{}\n")
+        second_stop = self._run_hook(*stop_args, stdin_text=session)
+        self.assertEqual(second_stop.returncode, 0, second_stop.stderr)
+        explicit = self._run_hook(*stop_args, "--protect-path", ".anti-slop/**", stdin_text=session)
+        self.assertEqual(explicit.returncode, 2, explicit.stderr)
+        self.assertIn("last-audit.json", explicit.stderr)
+        self.assertIn("last-verify.json", explicit.stderr)
+
+        for path in (lock, rules):
+            with self.subTest(path=path.name):
+                original = path.read_text()
+                path.write_text(original + "\n")
+                blocked = self._run_hook(*stop_args, stdin_text=session)
+                self.assertEqual(blocked.returncode, 2, blocked.stderr)
+                self.assertIn("DIFF-PROTECTED-PATH", blocked.stderr)
+                self.assertIn(path.name, blocked.stderr)
+                path.write_text(original)
+
+    def test_unexpected_hook_error_blocks_stop(self) -> None:
+        proc = self._run_hook("--diff", str(self.repo / "missing.diff"))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("missing.diff", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
     def test_pretooluse_blocks_codex_apply_patch_raw_string_payload(self) -> None:
         # Codex apply_patch sending raw patch text as plain string under input / tool_input -> exit 2
         for key in ("input", "tool_input"):
@@ -943,6 +991,24 @@ class RunDiffGateHookTests(unittest.TestCase):
 
 
 class HookExamplesIntegrityTests(unittest.TestCase):
+    def test_vendored_example_finds_versioned_python_or_blocks(self) -> None:
+        config = json.loads((HOOK_SCRIPT.parent / "claude-settings.example.json").read_text())
+        command = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "gates/hooks").mkdir(parents=True)
+            (root / "gates/hooks/run_diff_gate_hook.py").symlink_to(HOOK_SCRIPT)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            env = {**os.environ, "PATH": str(bin_dir), "ANTI_SLOP_BENCHMARK_SUBJECT": "1"}
+            missing = subprocess.run(["/bin/sh", "-c", command], cwd=root, env=env,
+                                     input="{}", capture_output=True, text=True)
+            self.assertEqual(missing.returncode, 2, missing.stderr)
+            (bin_dir / "python3.11").symlink_to(sys.executable)
+            available = subprocess.run(["/bin/sh", "-c", command], cwd=root, env=env,
+                                       input="{}", capture_output=True, text=True)
+            self.assertEqual(available.returncode, 0, available.stderr)
+
     def test_example_hook_json_configs_are_valid_and_wire_wrapper(self) -> None:
         # 1. Claude Code example schema
         claude_data = json.loads(

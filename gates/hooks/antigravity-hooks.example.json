@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --session-start; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then python3 -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --session-start; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --session-start; fi",
+        "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --session-start; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then hook_python=$(command -v python3.11 || echo python3); \"$hook_python\" -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --session-start; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --session-start; fi || exit 2",
         "timeout": 15
       }
     ],
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --stdin-tool-json --require-session; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then python3 -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --stdin-tool-json --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --stdin-tool-json --require-session; fi",
+            "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --stdin-tool-json --require-session; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then hook_python=$(command -v python3.11 || echo python3); \"$hook_python\" -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --stdin-tool-json --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --stdin-tool-json --require-session; fi || exit 2",
             "timeout": 15
           }
         ]
@@ -22,7 +22,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --no-budget --require-session; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then python3 -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --no-budget --require-session; fi",
+        "command": "if command -v anti-slop-hook >/dev/null 2>&1; then anti-slop-hook --harness antigravity --no-budget --require-session; elif [ -f ../gates/hooks/run_diff_gate_hook.py ]; then hook_python=$(command -v python3.11 || echo python3); \"$hook_python\" -B ../gates/hooks/run_diff_gate_hook.py --harness antigravity --no-budget --require-session; else uvx --from git+https://github.com/jremick/anti-slop anti-slop-hook --harness antigravity --no-budget --require-session; fi || exit 2",
         "timeout": 15
       }
     ]

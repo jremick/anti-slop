@@ -1058,11 +1058,107 @@ _ASSERTION_FAILURE = re.compile(
 )
 
 
-def classify_test_exit(returncode: int, output: str) -> str:
-    """Only a recognizable assertion failure is evidence that a test killed the mutant."""
+_TEST_FAILURE = re.compile(
+    r"^[ \t]*(?:"
+    r"FAILED \((?:failures|errors)=[1-9]\d*|"                 # unittest
+    r"FAILED \S+::\S+|"                                      # pytest short summary
+    r"(?:=+ )?(?:\d+ \w+, )*[1-9]\d* failed\b(?:,.*)?(?: in | *$)|"
+    r"(?:Tests:|Tests\s+)\s*.*?\b[1-9]\d* failed\b|"         # Jest / Vitest
+    r"expect\(received\)\.\w+\(|"                             # Jest matcher diagnostic
+    r"[1-9]\d* failing\s*$|"                                  # Mocha
+    r"not ok\b|(?:#|ℹ) fail [1-9]\d*\b"                       # TAP / node:test
+    r")", re.MULTILINE,
+)
+
+# Reporters can emit a failed-test summary even if loading the suite, a fixture,
+# or a worker failed. Those diagnostics take precedence over the summary.
+_RUNNER_FAILURE = re.compile(
+    r"^[ \t]*(?:#\s*|E\s+)?(?:"
+    r"(?:Fatal Python error|FATAL ERROR|Segmentation fault|Aborted \(core dumped\))\b|"
+    r"(?:SyntaxError|IndentationError|TabError|MemoryError)(?=[: \n]|$)|"
+    r"ImportError: Failed to import test module:|ERROR: .*\(unittest\.loader\._FailedTest\.|"
+    r"signal:\s*['\"]?SIG[A-Z]+|"
+    r"A jest worker process was terminated|exitCode:\s*[1-9]\d*\s+signal:.*\n\s*error: ['\"]test failed['\"]|"
+    r"test at [^\n]+:1:1\n✖ [^\n]+\n\s*['\"]test failed['\"]|"
+    r"⎯+\s*Failed Suites [1-9]\d*\b|"
+    r"_* *ERROR collecting |"
+    r"!+ Interrupted: \d+ errors? during collection\b|"
+    r"(?:●\s+)?Test suite failed to run|"
+    r"(?:collected 0 items|No tests found|.*: command not found)\b"
+    r")", re.MULTILINE | re.IGNORECASE,
+)
+
+_FIXTURE_FAILURE = re.compile(
+    r"^[ \t]*(?:_* *ERROR at (?:setup|teardown) of |ERROR \S+::|"
+    r"(?:FAIL|ERROR): (?:setUp|tearDown)(?:Class|Module)\b|"
+    r'File ".+", line \d+, in (?:asyncSetUp|asyncTearDown|setUp|tearDown)\s*$|'
+    r"failureType:\s*['\"]hookFailed['\"]|at TestHook\.run\b|"
+    r'(?:\d+\) )?"(?:before|after) (?:all|each)" hook)', re.MULTILINE,
+)
+
+_IMPORT_FAILURE = re.compile(
+    r"^[ \t]*(?:#\s*|E\s+)?(?:ImportError:|ModuleNotFoundError:|"
+    r"(?:Error(?: \[[A-Z_]+\])?: )?Cannot find (?:module|package)\b|"
+    r"code:\s*['\"](?:MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND)['\"])", re.MULTILINE,
+)
+
+# An import can also fail *inside* a test that exercised a mutated code path.
+# Trust a named test diagnostic when the reporter distinguishes it from setup.
+_EXECUTED_TEST = re.compile(
+    r"^[ \t]*(?:ERROR: \w+ \(|FAILED \S+::|failureType:\s*['\"]testCodeFailure['\"]|"
+    r"test at [^\n]+:\d+:\d+\n✖ |at (?:async )?TestContext\.|● .+ › |⎯+\s*Failed Tests [1-9]\d*\b)", re.MULTILINE,
+)
+
+_RUNNER_TIMEOUT = re.compile(
+    r"""failureType:\s*['"]testTimeoutFailure['"]|Test timed out (?:in|after) \d+\s*ms|"""
+    r"Exceeded timeout of \d+ ms for a test|Error: Timeout of \d+ms exceeded",
+    re.IGNORECASE,
+)
+
+
+def _fixture_run_killed(output: str, root: Optional[Path], mutant_file: Optional[str]) -> bool:
+    # A separate body failure still kills the mutant when another fixture fails.
+    if re.search(r"^FAILED \S+::|^(?:=+ )?[1-9]\d* failed, ", output, re.MULTILINE):
+        return True
+    for case in re.split(r"(?m)^(?=(?:FAIL|ERROR): \w+ \()", output)[1:]:
+        if "Traceback (most recent call last):" in case and not _FIXTURE_FAILURE.search(case):
+            return True
+    if root is None or mutant_file is None:
+        return False
+
+    # Match the raising frame, not an intermediate call or an unrelated file
+    # with the same basename. Python prints frames outermost first; JS reverses them.
+    path = "(?:" + re.escape(mutant_file) + "|" + re.escape(str(root / mutant_file)) + ")"
+    python_origin = (
+        rf'^  File "{path}", line \d+,[^\n]*\n(?: {{4,}}[^\n]*\n)*'
+        r'[\w.]+(?::[^\n]*)?$(?!\n\n(?:During handling of|The above exception))'
+    )
+    pytest_origin = rf"^{path}:\d+: (?:[\w.]+(?:Error|Exception)\b|in [^\n]+\n(?: {{4,}}[^\n]*\n)*E   \w)"
+    js_origin = (
+        r"^[ \t]*(?:stack: \|-|[\w.]*(?:Error|Exception)(?: \[.+?\])?:[^\n]*)\n"
+        rf"[ \t]+(?:at )?(?:[^\n(]*\()?(?:file://)?{path}:\d+:\d+"
+    )
+    return bool(re.search("|".join((python_origin, pytest_origin, js_origin)), output, re.MULTILINE))
+
+
+def classify_test_exit(returncode: int, output: str, *, root: Optional[Path] = None,
+                       mutant_file: Optional[str] = None) -> str:
+    """Score a failed test, including an exception raised during the test body."""
     if returncode == 0:
         return "survived"
-    if returncode == 1 and _ASSERTION_FAILURE.search(output):
+    # A shell wrapper may translate a signal into exit status 128 + signum.
+    if returncode < 0 or returncode - 128 in signal.valid_signals():
+        return "runtime_error"
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    if _RUNNER_FAILURE.search(output):
+        return "runtime_error"
+    if _RUNNER_TIMEOUT.search(output):
+        return "timeout"
+    if _FIXTURE_FAILURE.search(output):
+        return "killed" if _fixture_run_killed(output, root, mutant_file) else "runtime_error"
+    if _IMPORT_FAILURE.search(output) and not _EXECUTED_TEST.search(output):
+        return "runtime_error"
+    if _TEST_FAILURE.search(output) or _ASSERTION_FAILURE.search(output):
         return "killed"
     return "runtime_error"
 
@@ -1093,14 +1189,16 @@ def check_mutant_syntax(path: Path, *, env: Dict[str, str], timeout_s: float) ->
     return None, ""
 
 
-def run_mutant_command(cmd: Sequence[str], root: Path, env: Dict[str, str], timeout_s: float) -> Tuple[str, str]:
+def run_mutant_command(cmd: Sequence[str], root: Path, env: Dict[str, str], timeout_s: float,
+                       *, mutant_file: Optional[str] = None) -> Tuple[str, str]:
     try:
         proc = run_test_process(cmd, root, env, timeout_s)
     except subprocess.TimeoutExpired:
         return "timeout", "Test command timed out."
     except OSError as exc:
         return "runtime_error", str(exc)
-    return classify_test_exit(proc.returncode, proc.stdout), proc.stdout.strip()[-600:]
+    status = classify_test_exit(proc.returncode, proc.stdout, root=root, mutant_file=mutant_file)
+    return status, proc.stdout.strip()[-600:]
 
 
 def _replace_copy_text(root: Path, relative: str, source: str) -> None:
@@ -1134,7 +1232,7 @@ def _evaluate_mutants(
         try:
             status, detail = check_mutant_syntax(_within_root(copy_root, rel), env=env, timeout_s=timeout_s)
             if status is None:
-                status, detail = run_mutant_command(effective_cmd, copy_root, env, timeout_s)
+                status, detail = run_mutant_command(effective_cmd, copy_root, env, timeout_s, mutant_file=rel)
             record = _public_mutant_record(mutant)
             if status in {"invalid", "runtime_error", "timeout"}:
                 record["detail"] = detail

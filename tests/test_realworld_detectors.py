@@ -57,6 +57,7 @@ class DetectorReplayTest(unittest.TestCase):
         self.assertEqual(_mutant_status(None, "AssertionError", None), "timeout")
         self.assertEqual(_mutant_status(1, "SyntaxError: bad syntax\nFAILED test_1", None), "runtime_error")
         self.assertEqual(_mutant_status(1, "AssertionError: unexpected value", None), "killed")
+        self.assertEqual(_mutant_status(1, "E   ModuleNotFoundError: missing\nFAILED test_x.py::test_reply", None), "killed")
 
     def test_baseline_failure_does_not_look_like_zero_mutation_findings(self):
         result = measure(self.root, self.diff, [sys.executable, "-c", "raise SystemExit(2)"],

@@ -841,6 +841,12 @@ class DiffCheckTests(unittest.TestCase):
             "describe.skip('worker', () => {});",
             "xit('old case', () => {});",
             "xtest('disabled case', () => {});",
+            "test.only('focused case', () => {});",
+            "it.only.each(cases)('focused case', check);",
+            "fit('focused case', check);",
+            "fdescribe('focused suite', suite);",
+            "test.todo('future case');",
+            "model.fit(data, labels); fit('focused case', check);",
         ):
             js_diff = (
                 "diff --git a/src/worker.test.ts b/src/worker.test.ts\n"
@@ -878,6 +884,52 @@ class DiffCheckTests(unittest.TestCase):
             "     assert True\n"
         )
         self.assertTrue(diff_check.check_diff(removed_skip_diff, allow_test_edit=True)["ok"])
+
+    def test_selection_configuration_in_diff_and_file_modes(self) -> None:
+        cases = (
+            ("src/math.test.ts", "test('fits a model', async () => {\n"
+             "  await model.fit(trainingData, labels);\n"
+             "  expect(model.score(samples)).toBeGreaterThan(0.9);\n});", None),
+            ("src/math.test.ts", "helpers ?. fdescribe(suite); helpers. xit(sample);", None),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()", 2),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n    del items[:]", 2),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n    items[:] = []", 2),
+            ("conftest.py", "def pytest_ignore_collect(collection_path):\n    return True", 2),
+            ("conftest.py", "def pytest_collection_modifyitems(items):\n    items.reverse()", None),
+            ("conftest.py", "def clear_cache(items):\n    items.clear()", None),
+            ("pytest.ini", "[pytest]\naddopts = -k 'not slow'", 2),
+            ("setup.cfg", "[tool:pytest]\naddopts = -q\n    --ignore=tests/legacy", 3),
+            ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = [\n "-k", "smoke",\n]', 3),
+            ("pyproject.toml", '[tool.example]\naddopts = "--ignore=tmp"', None),
+            ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = "-q"  # -k smoke', None),
+            ("jest.config.ts", "export default {testPathIgnorePatterns: ['/api/']}", 1),
+            ("jest.config.ts", "export default {testPathIgnorePatterns: []}", None),
+            ("vitest.config.ts", "export default {test: {exclude: [\n  // run all tests\n]}}", None),
+            ("vitest.config.ts", "export default {test: {exclude: ['test/api/**']}}", 1),
+            ("vitest.config.ts", "export default {test: {coverage: {exclude: ['lib/**']}}}", None),
+            ("package.json", '{"scripts":{"test":"node --test || true"}}', 1),
+            ("package.json", '{"scripts":{"test":"node --test","clean":"rm cache || true"}}', None),
+        )
+        for path, source, expected in cases:
+            lines = source.splitlines()
+            diff = (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+            )
+            (self.root / path).write_text(source)
+            with self.subTest(path=path, source=source):
+                for result in (diff_check.check_diff(diff),
+                               diff_check.check_diff(diff, repo_root=self.root),
+                               diff_check.check_files([path], repo_root=self.root)):
+                    hits = [h["line"] for h in result["errors"] if h["code"] == "DIFF-TEST-SKIP"]
+                    self.assertEqual(hits, [expected] if expected else [])
+                allowed = diff_check.check_diff(diff, allow_test_skip=True)
+                self.assertNotIn("DIFF-TEST-SKIP", _codes(allowed["errors"]))
+
+        # An unrelated addition below an existing filter does not introduce a new waiver.
+        context = ("--- a/pytest.ini\n+++ b/pytest.ini\n@@ -1,2 +1,3 @@\n"
+                   " [pytest]\n addopts = -k smoke\n+minversion = 7\n")
+        self.assertNotIn("DIFF-TEST-SKIP", _codes(diff_check.check_diff(context)["errors"]))
 
     def test_unjustified_suppressions_flagged_and_valid_scoped_suppressions_pass(self) -> None:
         bad_cases = [

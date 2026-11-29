@@ -100,21 +100,13 @@ def _static_checks(root: Path, diff: str) -> tuple[list[dict], bool]:
     return _findings("review", review_result) + hook_hits, code == 2
 
 
-_INFRA_FAILURE = re.compile(
-    r"ModuleNotFoundError:|ImportError while importing test module|ERR_MODULE_NOT_FOUND|"
-    r"MODULE_NOT_FOUND|Cannot find module |Test suite failed to run|SyntaxError:|"
-    r"command not found|No tests found|collected 0 items"
-)
-
-
-def _mutant_status(code: int | None, output: str, base_pass: str | None) -> str:
+def _mutant_status(code: int | None, output: str, base_pass: str | None,
+                   *, root: Path | None = None, mutant_file: str | None = None) -> str:
     if code is None:
         return "timeout"
     if code == 0:
         return "survived" if base_pass is None or green_match(output, base_pass) else "inconclusive"
-    if _INFRA_FAILURE.search(output):
-        return "runtime_error"
-    return mutate.classify_test_exit(code, output)
+    return mutate.classify_test_exit(code, output, root=root, mutant_file=mutant_file)
 
 
 def _mutation(root: Path, diff: str, base_cmd: list[str], env: dict[str, str], base_pass: str | None) -> dict:
@@ -155,7 +147,7 @@ def _mutation(root: Path, diff: str, base_cmd: list[str], env: dict[str, str], b
                 status, _ = mutate.check_mutant_syntax(target, env=child_env, timeout_s=TIMEOUT_SECONDS)
                 if status is None:
                     code, output = invoke_test(root, base_cmd, child_env)
-                    status = _mutant_status(code, output, base_pass)
+                    status = _mutant_status(code, output, base_pass, root=root, mutant_file=relative)
             finally:
                 mutate._replace_copy_text(root, relative, original)
             result["mutants"].append({

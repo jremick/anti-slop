@@ -1,5 +1,7 @@
 # Multi-Turn TypeScript Compounding Quality Report: `pilot-ts-evolution-v0.8.0` (`EV2`, `n = 3`)
 
+> **29 November 2026 — Superseded EV1/EV2 claims.** The repair arm received extra turns, and its grader reused the repair gate’s checks. The experiments cannot isolate a causal effect of gating. The original figures below use the archived scorer. For the release-candidate regrade and independent endpoint, see [What the benchmarks measured](../../README.md#what-the-benchmarks-measured).
+
 **Status:** Completed. Clean, `CODEX_HOME`-isolated, pre-hash-sanitized public dataset under `results/pilot-ts-evolution-v0.8.0/`.
 
 - **Experiment ID:** `pilot-ts-evolution-v0.8.0` (reconciled against [benchmarks/pilot-ts-evolution-v0.8.0.json](../../benchmarks/pilot-ts-evolution-v0.8.0.json); `missing_pilot_coverage.complete = true`)

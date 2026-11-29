@@ -1,4 +1,5 @@
 # Opt-in Layer-1 Anti-Slop CI Ratchet Template.
+# The v1.0.0-rc.1 reference below becomes available when the release candidate is tagged.
 # Copy to `.github/workflows/anti-slop-ratchet.yml` and enable only the jobs
 # that fit your repository stack. Each job is independent with zero cross-job
 # dependencies so teams can adopt gates incrementally without harness bloat.
@@ -28,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Anti-Slop Diff Gate (reusable action)
-        uses: jremick/anti-slop@v0.9.0
+        uses: jremick/anti-slop@v1.0.0-rc.1
         with:
           allow-test-edit: ${{ contains(github.event.pull_request.labels.*.name, 'allow-test-edit') }}
           allow-test-skip: 'false'
@@ -53,11 +54,11 @@ jobs:
           #   benchmarks/sources/**
 
       # Alternative A (zero-clone uvx CLI, e.g., outside GitHub Actions):
-      #   git diff --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" \
-      #     | uvx --from git+https://github.com/jremick/anti-slop@v0.9.0 anti-slop diff --diff - --repo-root . --no-budget
+      #   git diff --text --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" -- \
+      #     | uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop diff --diff - --repo-root . --no-budget
       #
-      # Alternative B (if you vendor `gates/diff_check.py` directly inside this repo):
-      #   git diff --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" \
+      # Alternative B (if you vendor the release's `gates/` package inside this repo):
+      #   git diff --text --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" -- \
       #     | python3 -B gates/diff_check.py --diff - --repo-root . --max-net-loc 400 --max-files 10
 
   # Job 2: Zero-dependency 2026 model API and harness config validator.
@@ -87,9 +88,9 @@ jobs:
           if [ -f gates/api_checks.py ]; then
             python3 -B gates/api_checks.py "${CONFIGS[@]}"
           elif command -v uvx >/dev/null 2>&1; then
-            uvx --from git+https://github.com/jremick/anti-slop@v0.9.0 anti-slop api "${CONFIGS[@]}"
+            uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop api "${CONFIGS[@]}"
           else
-            python3 -m pip install --quiet "git+https://github.com/jremick/anti-slop@v0.9.0"
+            python3 -m pip install --quiet "git+https://github.com/jremick/anti-slop@v1.0.0-rc.1"
             anti-slop api "${CONFIGS[@]}"
           fi
 
@@ -114,7 +115,7 @@ jobs:
           if [ -n "${BASE_REF}" ]; then
             RANGE="origin/${BASE_REF}...HEAD"
           fi
-          git diff --name-only --diff-filter=ACMR "${RANGE}" > /tmp/changed_files.txt
+          git diff --text --name-only --diff-filter=ACMR "${RANGE}" -- > /tmp/changed_files.txt
           grep '\.py$' /tmp/changed_files.txt > /tmp/changed_py.txt || true
           echo "has_py=$(test -s /tmp/changed_py.txt && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "has_js=$(test -f package.json && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -177,7 +178,7 @@ jobs:
           if [ -n "${BASE_REF}" ]; then
             RANGE="origin/${BASE_REF}...HEAD"
           fi
-          git diff --name-only --diff-filter=ACMR "${RANGE}" -- '*.md' > /tmp/changed_md.txt || true
+          git diff --text --name-only --diff-filter=ACMR "${RANGE}" -- '*.md' > /tmp/changed_md.txt || true
           MD_JSON=$(python3 -c 'import json, sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' < /tmp/changed_md.txt)
           echo "has_md=$(test -s /tmp/changed_md.txt && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "md_files=${MD_JSON}" >> "$GITHUB_OUTPUT"
