@@ -1,0 +1,30 @@
+# M1 selection and scoring protocol
+
+The unit is a merged upstream PR. The positive label means a later upstream test demonstrates a specific defect introduced by that PR. A control has passing behavioral tests and no identified corrective follow-up in the screened history. The sampling frame measures fast, locally replayable changes in selected libraries. It cannot estimate the prevalence of defects in OSS or attribute any PR to an AI.
+
+## Sample before measuring
+
+Freeze this protocol before running a detector. Use public MIT, BSD, ISC or Apache-2.0 repositories. Order first-parent commits on the upstream default branch by the Git history walk, newest first. Include subjects containing `fix|regress|revert|handle|restore|correct` (case-insensitive) between 2022-01-01 and 2026-10-01 inclusive, UTC. Record the upstream tip, command, ordered candidates examined, disposition and reason. A merge subject containing only a PR number may omit an eligible fix. Use the same rule for each repository.
+
+| Stratum | Repositories in order | Buggy PRs | Controls |
+| --- | --- | ---: | ---: |
+| Python A | pallets/click | 3 | 1 |
+| Python B | more-itertools/more-itertools, pypa/packaging | 2 | 1 |
+| JavaScript A | fastify/fastify, fastify/fast-json-stringify | 3 | 2 |
+| JavaScript B | tj/commander.js, yargs/yargs-parser, npm/node-semver | 2 | 1 |
+
+Use the next repository after exhausting the frame or screening 30 candidate fixes in the preceding repository. Keep the first eligible, distinct introducing PRs. Trace the defective behavior to the introducing merged PR through upstream attribution, source history or a parent probe. Store its first parent and its landed commit. Exclude security fixes, duplicates, missing upstream tests, unavailable attribution or green CI evidence, and cases that require network-dependent tests, heavy images or a test command exceeding 60 seconds. Record unsuccessful attempts and quota shortfalls. Document any amendment before scoring, together with its effect on selection.
+
+For each control, walk backwards from a selected introduction to the nearest earlier eligible, distinct production PR. Record skipped PRs, the starting point and the follow-up search horizon. Require an existing upstream behavioral test to pass on both parent and landed commit. Screen later fixes and reversions for the same behavior. A control is a bounded negative label, subject to revision if new upstream evidence appears.
+
+## Verify labels
+
+Record the upstream license and PR URLs, immutable 40-digit commit IDs and a passing upstream CI check on the landed commit or an explicitly verified tree-identical PR head. A local baseline alone cannot establish historical CI status. Use argv arrays and upstream test files with a named test or assertion. Keep upstream code, dependencies and checkout caches outside this repository. Store only pointers, test recipes and derived evidence here.
+
+For a positive, run the existing upstream behavioral test suite or an identified affected subset on the introducing revision. Overlay only the selected upstream test files from the fix, run the regression and require the specified behavioral failure. Run the identical command and test on the fixed checkout and require a pass. A missing dependency, runner error, timeout, skipped test or empty selection cannot establish a red or green. Publish the exact replay steps, expected diagnostic, observed status and runtime. A test-only transplant may select an individual upstream test when the rest of a later file is incompatible. Identify that extraction explicitly and preserve its source.
+
+## Score the introducing diff
+
+Freeze case IDs, test recipes, causal sites and expected detector rule codes before scoring. Review the exact first-parent-to-landed diff with candidate sources checked out. Authorize ordinary upstream test edits and disable size budgets for both review and the diff hook. Run bounded diff mutation with the same base command and the first two interleaved eligible sites for every case. Keep locations and outcomes, including no eligible sites, failures and timeouts. A surviving mutant measures a test gap and does not identify the historical bug.
+
+Credit a true positive only when a finding matches both a predeclared rule that describes the historical failure and its causal source location. A buggy PR with only incidental findings is a false negative. An alert on a control is a false positive for this PR-level task. A silent control is a true negative. Publish all review and hook alerts, including duplicate observations across checks. Report verification failures outside scored denominators. Publish machine-readable decisions, wall times and a zero-model-call receipt. Timing is observational. Replay outcomes and detector results must repeat with the pinned inputs.
