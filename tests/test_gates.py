@@ -751,6 +751,63 @@ class DiffCheckTests(unittest.TestCase):
         self.assertTrue(any("docs/LICENSE" in m for m in msgs))
         self.assertTrue(any("unignored-dir/" in m for m in msgs))
 
+    def test_check_diff_markdown_paths_checks_added_lines_only_on_modified_docs(self) -> None:
+        doc = self.root / "docs" / "guide.md"
+        doc.write_text(
+            "# Guide\n\n"
+            "Legacy citation: `casemanager/Legacy/CaseCost.js:12` and `ghost_dir/`.\n\n"
+            "Current code: `src/app.py`.\n"
+            "Added clean line referencing `src/app.py`.\n",
+            encoding="utf-8",
+        )
+        clean_edit_diff = (
+            "diff --git a/docs/guide.md b/docs/guide.md\n"
+            "--- a/docs/guide.md\n"
+            "+++ b/docs/guide.md\n"
+            "@@ -4,2 +4,3 @@\n"
+            " \n"
+            " Current code: `src/app.py`.\n"
+            "+Added clean line referencing `src/app.py`.\n"
+        )
+        res_clean = diff_check.check_diff(clean_edit_diff, repo_root=self.root)
+        self.assertTrue(res_clean["ok"], msg=res_clean["errors"])
+
+        doc.write_text(
+            doc.read_text(encoding="utf-8") + "Added broken ref: `src/does_not_exist.py`.\n",
+            encoding="utf-8",
+        )
+        broken_edit_diff = (
+            "diff --git a/docs/guide.md b/docs/guide.md\n"
+            "--- a/docs/guide.md\n"
+            "+++ b/docs/guide.md\n"
+            "@@ -5,2 +5,3 @@\n"
+            " Current code: `src/app.py`.\n"
+            " Added clean line referencing `src/app.py`.\n"
+            "+Added broken ref: `src/does_not_exist.py`.\n"
+        )
+        res_broken = diff_check.check_diff(broken_edit_diff, repo_root=self.root)
+        self.assertFalse(res_broken["ok"])
+        self.assertEqual(len(res_broken["errors"]), 1, msg=res_broken["errors"])
+        self.assertEqual(res_broken["errors"][0]["code"], "DIFF-BROKEN-DOC-PATH")
+        self.assertEqual(res_broken["errors"][0]["line"], 7)
+        self.assertIn("src/does_not_exist.py", res_broken["errors"][0]["message"])
+
+        new_doc = self.root / "docs" / "brand_new.md"
+        new_doc.write_text("# New\n\nMissing `src/missing_new.py`.\n", encoding="utf-8")
+        new_doc_diff = (
+            "diff --git a/docs/brand_new.md b/docs/brand_new.md\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/docs/brand_new.md\n"
+            "@@ -0,0 +1,3 @@\n"
+            "+# New\n"
+            "+\n"
+            "+Missing `src/missing_new.py`.\n"
+        )
+        res_new = diff_check.check_diff(new_doc_diff, repo_root=self.root)
+        self.assertFalse(res_new["ok"])
+        self.assertEqual([e["code"] for e in res_new["errors"]], ["DIFF-BROKEN-DOC-PATH"])
+
     def test_diff_check_cli_exit_codes_and_json_output(self) -> None:
         diff_file = self.root / "ok.diff"
         diff_file.write_text(

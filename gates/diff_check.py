@@ -2547,6 +2547,7 @@ def check_markdown_paths(
     *,
     repo_root: Path | str,
     source: str = "<markdown>",
+    added_lines: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Verify backticked local repository paths in Markdown outside fenced code blocks."""
     root = Path(repo_root).resolve()
@@ -2567,6 +2568,8 @@ def check_markdown_paths(
     seen_missing: Set[Tuple[int, str]] = set()
 
     for lineno, line in _iter_non_fenced_lines(text):
+        if added_lines is not None and lineno not in added_lines:
+            continue
         for match in INLINE_BACKTICK_RE.finditer(line):
             raw_token = match.group(2)
             candidate = _is_candidate_repo_path(raw_token, top_level_dirs)
@@ -2956,7 +2959,14 @@ def check_diff(
                 errors.extend(
                     check_markdown_closers(disk_text, source=path, added_lines=added_md_lines)
                 )
-                errors.extend(check_markdown_paths(disk_text, repo_root=root_path, source=path))
+                errors.extend(
+                    check_markdown_paths(
+                        disk_text,
+                        repo_root=root_path,
+                        source=path,
+                        added_lines=added_md_lines,
+                    )
+                )
                 errors.extend(check_host_paths(disk_text, source=path, added_lines=added_md_lines))
                 emoji_target.extend(
                     check_decorative_emojis(
