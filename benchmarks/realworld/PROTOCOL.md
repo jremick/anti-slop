@@ -17,11 +17,13 @@ Use the next repository after exhausting the frame or screening 30 candidate fix
 
 The JavaScript B frame gained its last two fallback repositories during screening, before inspecting either fallback or running detectors. Missing retained CI on historical introductions prompted the extension. Apply the same ordering and admission checks.
 
+The Python A fallback, also added before scoring, walks Click maintenance branches at the cutoff in descending tip date and then branch-name order. Deduplicate fixes already screened on main. After exhaustion or 30 maintenance candidates, use the same frame in pytest-dev/pytest. Click #3653 was visible while screening a control and cannot seed a case.
+
 For each control, walk backwards from a selected introduction to the nearest earlier eligible, distinct production PR. Record skipped PRs, the starting point and the follow-up search horizon. Require an existing upstream behavioral test to pass on both parent and landed commit. Screen later fixes and reversions for the same behavior. A control is a bounded negative label, subject to revision if new upstream evidence appears.
 
 ## Verify labels
 
-Record the upstream license and PR URLs, immutable 40-digit commit IDs and a passing upstream CI check on the landed commit or an explicitly verified tree-identical PR head. A local baseline alone cannot establish historical CI status. Use argv arrays and upstream test files with a named test or assertion. Keep upstream code, dependencies and checkout caches outside this repository. Store only pointers, test recipes and derived evidence here.
+Record the upstream license and PR URLs, immutable 40-digit commit IDs and a passing upstream CI check on the landed commit or an explicitly verified tree-identical PR head. Require its complete test workflow to have succeeded as well. A local baseline alone cannot establish historical CI status. Use argv arrays and upstream test files with a named test or assertion. Keep upstream code, dependencies and checkout caches outside this repository. Store only pointers, test recipes and derived evidence here.
 
 For a positive, run the existing upstream behavioral test suite or an identified affected subset on the introducing revision. Overlay only the selected upstream test files from the fix, run the regression and require the specified behavioral failure. Run the identical command and test on the fixed checkout and require a pass. A missing dependency, runner error, timeout, skipped test or empty selection cannot establish a red or green. Publish the exact replay steps, expected diagnostic, observed status and runtime. A test-only transplant may select an individual upstream test when the rest of a later file is incompatible. Identify that extraction explicitly and preserve its source.
 
