@@ -1,0 +1,48 @@
+{
+  "id": "undici-5145",
+  "kind": "buggy",
+  "repo_url": "https://github.com/nodejs/undici",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "state-lifecycle",
+  "parent_sha": "7af90e9721f882bb5fc97606e3f95217ca849994",
+  "buggy_sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+  "fix_sha": "da911f087c62952640fdacccf4e759b295ad300c",
+  "pr_or_issue_url": "https://github.com/nodejs/undici/pull/5145",
+  "fix_url": "https://github.com/nodejs/undici/pull/5881",
+  "ci": {
+    "sha": "0ca054aa8524ed52709ebf15e94e187f4a18ebcf",
+    "url": "https://github.com/nodejs/undici/actions/runs/25208412490/job/73913587259",
+    "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=replaces stale client when connections limit is reached",
+    "test/round-robin-pool.js"
+  ],
+  "regression_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^Pool: close",
+    "test/pool-retired-clients.js"
+  ],
+  "test_paths": [
+    "test/pool-retired-clients.js"
+  ],
+  "base_pass": "ok 1 - replaces stale client when connections limit is reached",
+  "regression_pass": "ok 1 - Pool: close\\(\\) waits for a client evicted by clientTtl",
+  "regression_fail": "close\\(\\) waits for the evicted client\\s+true !== false",
+  "environment": "undici-test-plan",
+  "causal_sites": [
+    {
+      "path": "lib/dispatcher/pool-base.js",
+      "start": 192,
+      "end": 197,
+      "codes": []
+    }
+  ],
+  "notes": "The stale-client change removed a client from the pool immediately, while its request was still in flight. With the same upstream assertion the first parent waited for the retired client, the candidate returned early, and the fix waited again. The test controls Date and synchronizes on local server events."
+}

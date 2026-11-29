@@ -1,0 +1,77 @@
+{
+  "stratum": "JavaScript A",
+  "repo_url": "https://github.com/fastify/fastify",
+  "upstream_tip": "c38830f1c658e11d0599ad15cf226f4f7ace7091",
+  "frame_utc": [
+    "2022-01-01T00:00:00Z",
+    "2026-10-01T23:59:59Z"
+  ],
+  "ordering": "git log --first-parent --format=%H%x09%s --since=2022-01-01T00:00:00Z --until=2026-10-01T23:59:59Z c38830f1c658e11d0599ad15cf226f4f7ace7091; retain subjects matching fix|regress|revert|handle|restore|correct case-insensitively, in Git order.",
+  "eligible_commits": [
+    {
+      "order": 1,
+      "fix_pr": "https://github.com/fastify/fastify/pull/7054",
+      "fix_sha": "19d5be0daf1c0daace758efe3ea788f924ca1224",
+      "introducing_pr": "https://github.com/fastify/fastify/pull/6932",
+      "candidate_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+      "disposition": "included",
+      "reason": "New mediaType implementation in 6932 directly reads Fastify headers. The successful pnpm (26, ubuntu-latest, 10) job ran test:ci on the exact merge SHA even though a separate unit matrix was cancelled."
+    },
+    {
+      "order": 2,
+      "fix_pr": "https://github.com/fastify/fastify/pull/6929",
+      "fix_sha": "bc25b7499acedb803ef3cef644d0d56cf4e7c725",
+      "introducing_pr": "https://github.com/fastify/fastify/pull/6832",
+      "candidate_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+      "disposition": "included",
+      "reason": "The introducing PR adds the unsound empty-body rejection and corresponding JSON-only test. Exact merge CI and the independently selected upstream text/plain assertion verify the label."
+    },
+    {
+      "order": 3,
+      "fix_pr": "https://github.com/fastify/fastify/pull/7001",
+      "fix_sha": "c3051e5b60c0e0e95ac0638fae342e82099fe534",
+      "introducing_pr": "https://github.com/fastify/fastify/pull/3970",
+      "candidate_sha": "abab5882d13555616c81cd88c9541ade28698fe0",
+      "disposition": "excluded",
+      "reason": "The 2022 introducing PR introduced the null default. Both the Checks API and legacy Status API have zero retrievable checks/statuses on its landed revision and PR head 565f7cd1da3d186b0b7ca2ed671f7bb376a4ce1b. Historical green CI cannot be substantiated."
+    },
+    {
+      "order": 4,
+      "fix_pr": "https://github.com/fastify/fastify/pull/6975",
+      "fix_sha": "09b4a17a12a67407a4131d48c26a0dc309c55ecf",
+      "introducing_pr": "https://github.com/fastify/fastify/pull/6514",
+      "candidate_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+      "disposition": "included",
+      "reason": "The fix explicitly traces the receiver-type regression to PR 6514. Complete later test-file transplant was contaminated by unrelated type checks. Byte-identical imports and the complete new assertion alone pass on the introducing parent, fail on the introducing change for the documented type mismatch and pass on the fix."
+    }
+  ],
+  "controls": [
+    {
+      "start_pr": "https://github.com/fastify/fastify/pull/6932",
+      "skipped": [
+        {
+          "sha": "3efe8748335fea67b7006773a8ea28dd4abc8724",
+          "reason": "test-only"
+        }
+      ],
+      "selected_pr": "https://github.com/fastify/fastify/pull/6860",
+      "landed_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+      "until_sha": "c38830f1c658e11d0599ad15cf226f4f7ace7091",
+      "follow_up_screen": "First-parent history after landing through the pinned horizon: PR number, relevant method and behavior in messages; revision diffs at raw.removeHeader; inspect any candidate corrective change. No follow-up touched the added raw.removeHeader call or referenced the PR or raw header removal as a regression."
+    },
+    {
+      "start_pr": "https://github.com/fastify/fastify/pull/6832",
+      "skipped": [
+        {
+          "sha": "de3752df84bb8dd35a8226bb467f05862f4da57c",
+          "reason": "documentation-only"
+        }
+      ],
+      "selected_pr": "https://github.com/fastify/fastify/pull/6838",
+      "landed_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+      "until_sha": "c38830f1c658e11d0599ad15cf226f4f7ace7091",
+      "follow_up_screen": "First-parent history after landing through the pinned horizon: PR number, relevant method and behavior in messages; revision diffs at options.method?.toUpperCase(); inspect any candidate corrective change. The normalization expression remains unchanged. PR 6963 narrows type declarations for lookup methods, with no change to the runtime normalization in PR 6838."
+    }
+  ],
+  "stop_reason": "Three distinct qualifying introducing PRs and both controls filled the stratum. The fallback repository was not reached."
+}

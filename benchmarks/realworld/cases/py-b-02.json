@@ -1,0 +1,72 @@
+{
+  "id": "py-b-02",
+  "kind": "buggy",
+  "repo_url": "https://github.com/pypa/packaging",
+  "license": "Apache-2.0 OR BSD-2-Clause",
+  "language": "Python",
+  "failure_class": "boundary-condition",
+  "parent_sha": "0cc1cc8eea11da73a3ae540b92c51255d7d1d690",
+  "buggy_sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+  "fix_sha": "55cbf1b9426f44455fa1a9e0836f1fc082cc8452",
+  "pr_or_issue_url": "https://github.com/pypa/packaging/pull/1267",
+  "fix_url": "https://github.com/pypa/packaging/pull/1392",
+  "ci": {
+    "sha": "0d799f1ae4ae15be8636ffb514dc014aa81c0b8e",
+    "url": "https://github.com/pypa/packaging/actions/runs/28076735120/job/83122440081",
+    "name": "Ubuntu / 3.12"
+  },
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "tests/test_ranges.py"
+  ],
+  "regression_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "tests/test_h002_bounds.py"
+  ],
+  "test_paths": [
+    "tests/test_ranges.py"
+  ],
+  "test_slices": [
+    {
+      "source": "tests/test_ranges.py",
+      "destination": "tests/test_h002_bounds.py",
+      "ranges": [
+        [
+          9,
+          16
+        ],
+        [
+          1834,
+          1861
+        ]
+      ]
+    }
+  ],
+  "base_pass": "^144 passed in ",
+  "regression_pass": "^4 passed in ",
+  "regression_fail": "^E\\s+assert True is False\\nE\\s+\\+\\s+where True = <LowerBound \\[None>\\.inclusive$",
+  "environment": "click-pytest",
+  "causal_sites": [
+    {
+      "path": "src/packaging/_ranges.py",
+      "start": 189,
+      "end": 191,
+      "codes": []
+    },
+    {
+      "path": "src/packaging/_ranges.py",
+      "start": 246,
+      "end": 248,
+      "codes": []
+    }
+  ],
+  "notes": "PR 1267 added the bound classes with separate inclusive and exclusive spellings for an unbounded end, giving contradictory comparison results. The affected upstream module passed 144 tests. Both arms use the complete four-test TestUnboundedEnds class and its upstream import block verbatim. The later full module imports an unrelated symbol absent at introduction. The concatenated test bytes have SHA-256 c851fd14eaa130b942b49af7e35eaeda591805bcd1429e7eb38735a6c4a6eaf5."
+}

@@ -1,0 +1,58 @@
+{
+  "id": "py-b-01",
+  "kind": "buggy",
+  "repo_url": "https://github.com/more-itertools/more-itertools",
+  "license": "MIT",
+  "language": "Python",
+  "failure_class": "api-contract",
+  "parent_sha": "9210d54527ddfa63ebe75cd5b5daa0201902c674",
+  "buggy_sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+  "fix_sha": "1da45ae4b61a832ed080f08a8833784aad0a9534",
+  "pr_or_issue_url": "https://github.com/more-itertools/more-itertools/pull/1135",
+  "fix_url": "https://github.com/more-itertools/more-itertools/pull/1260",
+  "ci": {
+    "sha": "18c57c720fc5a7672439ea45a5393a8c1ff40d1e",
+    "url": "https://github.com/more-itertools/more-itertools/actions/runs/23816995958/job/69419032658",
+    "name": "build (3.12)"
+  },
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "unittest",
+    "discover"
+  ],
+  "regression_test_cmd": [
+    "python",
+    "-m",
+    "unittest",
+    "tests.test_recipes.RunningWindowSizeTests.test_noninteger_window"
+  ],
+  "test_paths": [
+    "tests/test_recipes.py"
+  ],
+  "base_pass": "^Ran 878 tests in ",
+  "regression_pass": "^Ran 1 test in ",
+  "regression_fail": "^AssertionError: TypeError not raised$",
+  "environment": "stdlib",
+  "causal_sites": [
+    {
+      "path": "more_itertools/more.py",
+      "start": 5489,
+      "end": 5492,
+      "codes": []
+    },
+    {
+      "path": "more_itertools/more.py",
+      "start": 5530,
+      "end": 5533,
+      "codes": []
+    },
+    {
+      "path": "more_itertools/recipes.py",
+      "start": 1449,
+      "end": 1452,
+      "codes": []
+    }
+  ],
+  "notes": "PR 1135 added bounded running_mean, running_min and running_max with a positive-integer window contract. The implementations only checked the sign and silently accepted floats. The fix-side unittest exercises all four running APIs. Twelve float-input subtests failed on the three affected implementations. The fourth API already rejected these inputs. The introducing parent lacks these windowed APIs."
+}

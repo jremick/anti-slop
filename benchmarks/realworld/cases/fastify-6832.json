@@ -1,0 +1,47 @@
+{
+  "id": "fastify-6832",
+  "kind": "buggy",
+  "repo_url": "https://github.com/fastify/fastify",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "boundary-condition",
+  "parent_sha": "de3752df84bb8dd35a8226bb467f05862f4da57c",
+  "buggy_sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+  "fix_sha": "bc25b7499acedb803ef3cef644d0d56cf4e7c725",
+  "pr_or_issue_url": "https://github.com/fastify/fastify/pull/6832",
+  "fix_url": "https://github.com/fastify/fastify/pull/6929",
+  "ci": {
+    "sha": "6e680c3e8150071be96cba6b30e1d74487559b54",
+    "url": "https://github.com/fastify/fastify/actions/runs/29486575538/job/87583359732",
+    "name": "test-unit (24, ubuntu-latest)"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/rfc-10008.test.js"
+  ],
+  "regression_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=should return 200 if body is empty but media type allows it for QUERY method",
+    "test/rfc-10008.test.js"
+  ],
+  "test_paths": [
+    "test/rfc-10008.test.js"
+  ],
+  "base_pass": "(?m)^# pass 6$",
+  "regression_pass": "(?ms)^\\s*ok 1 - should return 200 if body is empty but media type allows it for QUERY method.*^# pass 1$",
+  "regression_fail": "(?s)not ok 1 - should return 200 if body is empty but media type allows it for QUERY method.*?ERR_ASSERTION.*?expected: 200\\s+actual: 400",
+  "environment": "fastify-v6",
+  "causal_sites": [
+    {
+      "path": "lib/handle-request.js",
+      "start": 55,
+      "end": 62,
+      "codes": []
+    }
+  ],
+  "notes": "The PR adds QUERY support and rejects every empty body with 400. Its original test checks an empty JSON body. The later test uses text/plain, for which the response should be 200 with an empty body. Both use in-memory request injection."
+}

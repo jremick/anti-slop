@@ -1,0 +1,74 @@
+{
+  "id": "py-a-03",
+  "kind": "buggy",
+  "repo_url": "https://github.com/pytest-dev/pytest",
+  "license": "MIT",
+  "language": "Python",
+  "failure_class": "boundary-condition",
+  "parent_sha": "fbab7c5dfe63a22f545207e8dc163ed61ad51d98",
+  "buggy_sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+  "fix_sha": "224e9ef86758841a716c43a2bc711e1f56934528",
+  "pr_or_issue_url": "https://github.com/pytest-dev/pytest/pull/14466",
+  "fix_url": "https://github.com/pytest-dev/pytest/pull/14754",
+  "ci": {
+    "sha": "2c555d62fa2c51ccb0c4c1cdd6243149ce4ffa97",
+    "url": "https://github.com/pytest-dev/pytest/actions/runs/25725570772/job/75537412653",
+    "name": "build (ubuntu-py312)"
+  },
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "testing/python/approx.py::TestApproxDatetime"
+  ],
+  "regression_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "testing/test_m1_timedelta.py::TestApproxDatetime::test_timedelta_rel_must_not_be_infinite"
+  ],
+  "test_paths": [
+    "testing/python/approx.py"
+  ],
+  "test_slices": [
+    {
+      "source": "testing/python/approx.py",
+      "destination": "testing/test_m1_timedelta.py",
+      "ranges": [
+        [
+          9,
+          9
+        ],
+        [
+          19,
+          20
+        ],
+        [
+          1151,
+          1151
+        ],
+        [
+          1254,
+          1258
+        ]
+      ]
+    }
+  ],
+  "base_pass": "^36 passed in ",
+  "regression_pass": "^1 passed in ",
+  "regression_fail": "^E\\s+OverflowError: cannot convert Infinity to integer ratio$",
+  "environment": "pytest-self",
+  "causal_sites": [
+    {
+      "path": "src/_pytest/python_api.py",
+      "start": 600,
+      "end": 613,
+      "codes": []
+    }
+  ],
+  "notes": "The PR made float relative tolerances valid for timedeltas and multiplied them without an infinity check. Its parent rejected float relative tolerances with TypeError; the introduced case reached arithmetic and raised OverflowError. The fix rejects infinity with the intended ValueError. The selected fix test, imports and class declaration are verbatim lines because the surrounding module imports a pytest module renamed between the two revisions."
+}

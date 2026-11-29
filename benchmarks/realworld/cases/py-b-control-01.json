@@ -1,0 +1,32 @@
+{
+  "id": "py-b-control-01",
+  "kind": "control",
+  "repo_url": "https://github.com/more-itertools/more-itertools",
+  "license": "MIT",
+  "language": "Python",
+  "failure_class": "control",
+  "parent_sha": "3bbe636e23bdfa359d80e6851e0c37abbc860d4c",
+  "buggy_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+  "fix_sha": null,
+  "pr_or_issue_url": "https://github.com/more-itertools/more-itertools/pull/1133",
+  "fix_url": null,
+  "ci": {
+    "sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+    "url": "https://github.com/more-itertools/more-itertools/actions/runs/23457881446/job/68251789537",
+    "name": "build (3.12)"
+  },
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "unittest",
+    "discover"
+  ],
+  "regression_test_cmd": null,
+  "test_paths": [],
+  "base_pass": "^Ran 867 tests in ",
+  "regression_pass": null,
+  "regression_fail": null,
+  "environment": "stdlib",
+  "causal_sites": [],
+  "notes": "PR 1133 changed partition buffering to retain only unconsumed values. Full upstream unittest discovery, including PartitionTests, passed at parent and head. Function line history through the cutoff ends with the introducing change. The control label is limited to this observed interval."
+}

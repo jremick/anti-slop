@@ -1,0 +1,32 @@
+{
+  "id": "fastify-6838-control",
+  "kind": "control",
+  "repo_url": "https://github.com/fastify/fastify",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "control",
+  "parent_sha": "ab9b96eb2f93373949c253933eddb46f6772bbf4",
+  "buggy_sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+  "fix_sha": null,
+  "pr_or_issue_url": "https://github.com/fastify/fastify/pull/6838",
+  "fix_url": null,
+  "ci": {
+    "sha": "6682c4f9a76cbb60c372ba5cad9dd2fc6e2fdb51",
+    "url": "https://github.com/fastify/fastify/actions/runs/29155791846/job/86552729508",
+    "name": "test-unit (24, ubuntu-latest)"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/find-route.test.js"
+  ],
+  "regression_test_cmd": null,
+  "test_paths": [],
+  "base_pass": "(?ms)^ok 1 - findRoute should return null when route cannot be found due to a different method.*^# pass (?:7|9)$",
+  "regression_pass": null,
+  "regression_fail": null,
+  "environment": "fastify-v6",
+  "causal_sites": [],
+  "notes": "The first eligible production PR before 6832 normalizes the HTTP method in findRoute. The parent runs seven upstream route-lookup tests and the PR runs nine. Through c38830f1c658e11d0599ad15cf226f4f7ace7091 the normalization line remained intact. PR 6963 later changes the TypeScript lookup-method declarations and leaves this runtime behavior intact."
+}

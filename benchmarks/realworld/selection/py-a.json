@@ -1,0 +1,682 @@
+{
+  "stratum": "Python A",
+  "frame_utc": [
+    "2022-01-01T00:00:00Z",
+    "2026-10-01T23:59:59Z"
+  ],
+  "ordering": "git log --first-parent --format=%H%x09%s --since=2022-01-01T00:00:00Z --until=2026-10-01T23:59:59Z <tip>; retain subjects matching fix|regress|revert|handle|restore|correct case-insensitively. Preserve commit traversal order. An exclusion for unresolved attribution or CI is an evidence gap in this screen.",
+  "amendment": "After the first two main-branch witnesses, missing archived CI and incompatible test APIs motivated a pre-scoring extension: cap main at 30, inspect dated Click maintenance tips (newest first, then branch name), skip already screened main SHAs, then allow pytest-dev/pytest after 30 further candidates or exhaustion. Click #3653 surfaced during control follow-up and was not used to seed the extension.",
+  "repositories": [
+    {
+      "repo_url": "https://github.com/pallets/click",
+      "upstream_tip": "06b2a678741131fd577ce170e23e5ca0aeba0309",
+      "branch": "main",
+      "stop_reason": "30 candidates screened; two accepted.",
+      "eligible_commits": [
+        {
+          "order": 1,
+          "fix_sha": "fc5c7f45da0a4443f60ba2d322fe4bf829977739",
+          "subject": "Fix error reporting on Windows when an error is raised in the pager  (#3764)",
+          "disposition": "included",
+          "reason": "Accepted py-a-01. Upstream #1572 introduced the file-like pager and its unclosed-on-error branch. #3764's portable file-state assertion fails before the fix."
+        },
+        {
+          "order": 2,
+          "fix_sha": "00e592cea702e0b2caa0dee42489fdb1c22cd845",
+          "subject": "Pre-8.5.0 release changelog and doc fixes (#3697)",
+          "disposition": "excluded",
+          "reason": "Release notes, documentation and docstrings; no added regression test."
+        },
+        {
+          "order": 3,
+          "fix_sha": "42235de05e38e3b9c9346662a3c6b6a36901b8a1",
+          "subject": "Fix `sdist` include to ship `CHANGES.md` after changelog rename (#3685)",
+          "disposition": "excluded",
+          "reason": "Distribution-manifest entry changed. No upstream regression test."
+        },
+        {
+          "order": 4,
+          "fix_sha": "b67832c2167e5b0ff6764a8c04a0a9087e697b5a",
+          "subject": "Fix parsing when a parameter is named `help` (#3678)",
+          "disposition": "excluded",
+          "reason": "Issue #2819 already reproduced on 8.1.7. Source archaeology reaches the 2014 help-option design and could not establish a CI-backed introducing PR. The fix's new private-name assertion would also fail before introduction of the new name."
+        },
+        {
+          "order": 5,
+          "fix_sha": "8dd4d60eb5ad4532abdd9b2809a7d9e2aa679b87",
+          "subject": "Restore `test_echo_color_flag` from #3505 (#3676)",
+          "disposition": "excluded",
+          "reason": "Restored a test without a production change. No separate fixing revision and behavioral red demonstrated from this restore."
+        },
+        {
+          "order": 6,
+          "fix_sha": "c3535905c77a29afc84861b29d3ad366ce5451bd",
+          "subject": "Fix broken fish completion and multiline help string",
+          "disposition": "included",
+          "reason": "Accepted py-a-02. The fix explicitly names #3126. Its corrected test passes on the introducing parent, fails on three Fish examples in #3126 and passes on #3504."
+        },
+        {
+          "order": 7,
+          "fix_sha": "c9e94136b39b1fad4a47ac0d4478fa372bd07ff8",
+          "subject": "Fix dev version 8.4.1 (#3446)",
+          "disposition": "excluded",
+          "reason": "Version bookkeeping without a behavioral regression test."
+        },
+        {
+          "order": 8,
+          "fix_sha": "3bb230dcd5d751f8605b46e9df5a541639d5fd4e",
+          "subject": "WIP: Fix `HelpFormatter.write_usage` producing spurious characters (#3434)",
+          "disposition": "excluded",
+          "reason": "The problematic empty wrap path predates 8.3.1. Source history reaches the 2015 formatting change #359; no historical green test receipt established on that PR."
+        },
+        {
+          "order": 9,
+          "fix_sha": "d959898db264aaf07e70ad4eafa254286f9a5185",
+          "subject": "Add capture mode to `CliRunner` and revert default `fileno` exposure (#3391)",
+          "disposition": "excluded",
+          "reason": "#3244 exposed the descriptor. The fix test for the default behavior explicitly constructs CliRunner(capture=\"sys\"), a keyword introduced by the fix, so the transplant fails at construction rather than the reported invariant."
+        },
+        {
+          "order": 10,
+          "fix_sha": "73e155006526575548d143ef519995f540547e52",
+          "subject": "Fix sentinel typing and its uses in parser (#3396)",
+          "disposition": "excluded",
+          "reason": "Typing and implementation update without a regression-test change."
+        },
+        {
+          "order": 11,
+          "fix_sha": "fed9049f7a07550d560a91b30c5b0b3e17d54981",
+          "subject": "Move #1572 changelog entry to correct version entry (8.4.0).",
+          "disposition": "excluded",
+          "reason": "Changelog correction only."
+        },
+        {
+          "order": 12,
+          "fix_sha": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+          "subject": "Fix: Ensure fish completion handles multiline help strings correctly (#3126)",
+          "disposition": "excluded",
+          "reason": "The multiline Fish fix itself shipped the wrong protocol in #3126. The underlying previous Fish formatting in #1622 has no recovered green CI receipt on the landed or PR-head SHA."
+        },
+        {
+          "order": 13,
+          "fix_sha": "c5cced7b3096804567688df645194e3ed3dfa88b",
+          "subject": "fix: `_termui_impl.open_url()` — 'start' on Windows is a cmd built-in, not an executable (#3186)",
+          "disposition": "excluded",
+          "reason": "Windows launch implementation changed without an upstream regression test."
+        },
+        {
+          "order": 14,
+          "fix_sha": "2468b70997a6ec27ced4b4867954c90da3f92075",
+          "subject": "Fix readline backspace/line-wrapping on linux (#2969)",
+          "disposition": "excluded",
+          "reason": "Issue #2968 traces the Linux behavior to a Windows workaround. The separate prompt write originated in commit 6386d13, without an associated merged PR in the commits API."
+        },
+        {
+          "order": 15,
+          "fix_sha": "0cd28d6548f92e46396e0ffdd19ec5ea75b4b5e4",
+          "subject": "fix help hint showing shadowed option name (#3208)",
+          "disposition": "excluded",
+          "reason": "Help-hint source history identifies #557; no upstream test receipt on its merge or head revision."
+        },
+        {
+          "order": 16,
+          "fix_sha": "8d3449517a97b6fd457a025bd9c3d2acfd301fa4",
+          "subject": "Fix bad merge in changes (#3390)",
+          "disposition": "excluded",
+          "reason": "Changelog merge correction; no behavioral tests."
+        },
+        {
+          "order": 17,
+          "fix_sha": "5df10013f7ed8bad94da1e82d58e3711eec1afb3",
+          "subject": "Fix pager test leaks (#3238)",
+          "disposition": "excluded",
+          "reason": "Test-resource cleanup only."
+        },
+        {
+          "order": 18,
+          "fix_sha": "63ea71f9b0544b7c4ba21385a1164a7b29b17e42",
+          "subject": "Document and fix command sanitizing with `shlex.split` (#3245)",
+          "disposition": "excluded",
+          "reason": "Upstream #3245 includes shell invocation hardening. Outside the ordinary-functional candidate scope."
+        },
+        {
+          "order": 19,
+          "fix_sha": "1458800409ed12076f18451889b0857db36aa522",
+          "subject": "Fix speculative empty string check (#3299)",
+          "disposition": "excluded",
+          "reason": "Traced speculative empty-string comparison to #2724. No upstream workflow or legacy status on the merge or tree-equivalent head."
+        },
+        {
+          "order": 20,
+          "fix_sha": "feffea5ca2537ed36a1d699d3536a65c676fc5c1",
+          "subject": "fix windows import check",
+          "disposition": "excluded",
+          "reason": "Windows import test change only."
+        },
+        {
+          "order": 21,
+          "fix_sha": "bb7be1f6a91f3fd1267d1a6d68771273d593f9c7",
+          "subject": "Revert \"Use `default=True` as a sentinel for non-boolean flags\"",
+          "disposition": "excluded",
+          "reason": "Direct revert touched only production code. No restoring regression test in the fixing diff."
+        },
+        {
+          "order": 22,
+          "fix_sha": "5850ef97230f84c74d0234ab0f30f23b398a6eee",
+          "subject": "Fix callable ``flag_value`` being instantiated when used as a default (#3225)",
+          "disposition": "excluded",
+          "reason": "Traced eager default alignment to #3030. No retained upstream workflow, check run or legacy status on the merge or tree-equivalent head."
+        },
+        {
+          "order": 23,
+          "fix_sha": "ebcd548d50662bc8fa4f8b9ec7fe13cb8310bfaa",
+          "subject": "Fix handling of options which set both is_flag=False and flag_value=... (#3152)",
+          "disposition": "excluded",
+          "reason": "Blame for the bad UNSET branch points to b64ea07 in #3030, whose historical CI could not be verified."
+        },
+        {
+          "order": 24,
+          "fix_sha": "03f3889f505d0c9ca4f9d6810f9e4ba2799f2a66",
+          "subject": "Fix Ruff UP038 warning (#3141)",
+          "disposition": "excluded",
+          "reason": "Ruff configuration only."
+        },
+        {
+          "order": 25,
+          "fix_sha": "a92c573f3195c9da3058eadf1735d38af186d22c",
+          "subject": "Fix test_edit to work with BSD sed (#3129)",
+          "disposition": "excluded",
+          "reason": "BSD test portability; no production change."
+        },
+        {
+          "order": 26,
+          "fix_sha": "8533c966b84783718e74286aa7b098f3ff1e9221",
+          "subject": "Fix rendering when `prompt_suffix` is empty (#3021)",
+          "disposition": "excluded",
+          "reason": "Earlier prompt workaround #1836 predates the fix, but a historical successful test run was not available on its merge."
+        },
+        {
+          "order": 27,
+          "fix_sha": "5f86603a84e12bdec1584c15c9f982740e613c45",
+          "subject": "Fix _pipepager()/_tempfilepage() to work with multi-call binaries (#2944)",
+          "disposition": "excluded",
+          "reason": "Symlink resolution fix without an upstream regression-test change."
+        },
+        {
+          "order": 28,
+          "fix_sha": "27aaed3fe5bcd6adedd6e91de234914af9859cf1",
+          "subject": "Fix default handling to defer `UNSET` normalization (#3079)",
+          "disposition": "excluded",
+          "reason": "The sentinel and competing-parameter assignment were introduced in #3030, for which the original CI record could not be recovered."
+        },
+        {
+          "order": 29,
+          "fix_sha": "2ed395b0b5ac4d56553ff715335f456f812cdc78",
+          "subject": "Fix option multiple docs (#3086)",
+          "disposition": "excluded",
+          "reason": "Documentation change only."
+        },
+        {
+          "order": 30,
+          "fix_sha": "701b313160be12752e49b3f7cea32402c0969a69",
+          "subject": "Fix completions for quoted/escaped parameters in Fish (#3013)",
+          "disposition": "excluded",
+          "reason": "Fish argument parsing dates to the shell-completion rewrite #1622. No retained historical test receipt found for that PR."
+        }
+      ]
+    },
+    {
+      "repo_url": "https://github.com/pallets/click",
+      "upstream_tip": "bb695aaecdef95832d167fc1d508921745aa824e",
+      "branch": "stable",
+      "stop_reason": "30 additional distinct candidates screened; none accepted.",
+      "eligible_commits": [
+        {
+          "order": 1,
+          "fix_sha": "70689853e39c30e36eb0d83d586cc914a74db9d3",
+          "subject": "Fix short help abbreviation (#3865)",
+          "disposition": "excluded",
+          "reason": "The abbreviation rule is older than the 2021 short-help refactor d48b59b. The screened source history does not identify a CI-backed introducing PR."
+        },
+        {
+          "order": 2,
+          "fix_sha": "d036881798e34289a49b18a5c550c7cf687e5a7a",
+          "subject": "Revert \"Deprecate a parameter name that is not a Python identifier\"",
+          "disposition": "excluded",
+          "reason": "Reverted a direct maintenance commit. Its associated PR #3876 reached main after the revert and did not land the proposed regression."
+        },
+        {
+          "order": 3,
+          "fix_sha": "00f257bb8e714064bea16425007543bbc0800445",
+          "subject": "Fix race condition on `KeyboardInterrupt` in `Command.main()` (#3818)",
+          "disposition": "excluded",
+          "reason": "Late interrupts were escaping a long-standing Abort handler. Available lineage does not identify a merged introduction with a historical green test receipt; the randomized stress test is unsuitable as a deterministic witness."
+        },
+        {
+          "order": 4,
+          "fix_sha": "4295457ddc7b5ca9a733d59ca40d9651b02b9b1d",
+          "subject": "Fix `copy`, `deepcopy` and `pickle` of `Sentinel` members (#3805)",
+          "disposition": "excluded",
+          "reason": "The unpickleable UNSET object member originated in b64ea07 in #3030, without recovered green CI on its merge or head."
+        },
+        {
+          "order": 5,
+          "fix_sha": "8ee83ddbf5a7a4c2eac5308c9599c5ee67ee005e",
+          "subject": "Revert \"Deprecate `isolated_filesystem` and document its limits\"",
+          "disposition": "excluded",
+          "reason": "Immediately reverted fbdd434 on stable. Its associated #3851 merged the later tree after the revert; no landed introducing PR precedes the fix."
+        },
+        {
+          "order": 6,
+          "fix_sha": "4f936ac1981645488f396953bc59e50445de00b6",
+          "subject": "show correct auto complete value for nargs option in combination with flag option (#2816)",
+          "disposition": "excluded",
+          "reason": "The fall-through loop predated the fix, dating to the 2020 shell-completion rewrite #1622. No recovered successful upstream test receipt."
+        },
+        {
+          "order": 7,
+          "fix_sha": "737bfbd3122d96d41924323a3f45a8021c30d4c8",
+          "subject": "fix a race in `click.testing.StreamMixer`'s finalization, seen in a multi-threaded context (#2991)",
+          "disposition": "excluded",
+          "reason": "The two changed stream tests move an assertion inside the isolation context. Neither asserts the reported multithreaded finalization race."
+        },
+        {
+          "order": 8,
+          "fix_sha": "7b72bfb8cd3a0cec38197f6786ed583b5b3737e7",
+          "subject": "Using correct typing for `param_hint` (#2990)",
+          "disposition": "excluded",
+          "reason": "Parameter hint typing change without a regression-test change."
+        },
+        {
+          "order": 9,
+          "fix_sha": "eaf33a957975e7d0943fad8d2b4b905b6bd98cb9",
+          "subject": "Fix rendering of Enum choices' default (#3004)",
+          "disposition": "excluded",
+          "reason": "New Enum formatting branch. A specific previously landed introducing PR with verified green CI was not established."
+        },
+        {
+          "order": 10,
+          "fix_sha": "a1235aacb1be55dc66ddcfefbf64dec44b6ab54d",
+          "subject": "Fix Zsh completions with colons (#2846)",
+          "disposition": "excluded",
+          "reason": "Zsh formatting in the older completion system was changed to escape colons. No recoverable CI-backed introducing PR for that previously deployed format."
+        },
+        {
+          "order": 11,
+          "fix_sha": "565f36d5bc4a15d304337b749e113fb4477b1843",
+          "subject": "Fix reconciliation of envvar with `default`, `flag_value` and `type` parameters for flag options (#2956)",
+          "disposition": "excluded",
+          "reason": "Broad reconciliation of flag defaults, multiple option inputs and typing. Source changes span multiple histories and do not uniquely establish a green introducing PR for the selected fix."
+        },
+        {
+          "order": 12,
+          "fix_sha": "d5484790593c49f91f6d0e90c8f1b0d55eea3816",
+          "subject": "Fix typo in entry-points.rst (#2976)",
+          "disposition": "excluded",
+          "reason": "Documentation only."
+        },
+        {
+          "order": 13,
+          "fix_sha": "f9c1b88b192ba9658ff11ccb5bd9091c4f1ed4d6",
+          "subject": "Fix import path (#2941)",
+          "disposition": "excluded",
+          "reason": "No changed upstream behavior test; examples/import path."
+        },
+        {
+          "order": 14,
+          "fix_sha": "bf7e691e11bd2b1805c87f381b4d36b480e14cc8",
+          "subject": "Fixed the description of `is_flag=False, flag_value=value` (#2938)",
+          "disposition": "excluded",
+          "reason": "Documentation only."
+        },
+        {
+          "order": 15,
+          "fix_sha": "497d1b6f00a4a9061eacd5a5823987b9c605071f",
+          "subject": "Fix version added and version changed in options docs. (#2957)",
+          "disposition": "excluded",
+          "reason": "Documentation only."
+        },
+        {
+          "order": 16,
+          "fix_sha": "b7cf06970e40a3144eb963ff34ed7c38934afb40",
+          "subject": "fix shell completion for nested groups (#2935)",
+          "disposition": "excluded",
+          "reason": "Nested group completion fix. The introducing change and retained successful upstream test job were not established for the earlier context resolution implementation."
+        },
+        {
+          "order": 17,
+          "fix_sha": "884af5c20fdc95c9c7352df35c37273391464fb9",
+          "subject": "Fix flag value set when is_flag=True and type is provided (#2930)",
+          "disposition": "excluded",
+          "reason": "Flag default assignment fix. A CI-backed introducing PR for the older guess-type/default branch was not established."
+        },
+        {
+          "order": 18,
+          "fix_sha": "dce3f9e9828f26936cfd80c69fb59e253b34415b",
+          "subject": "Fix documenting-arguments anchor in docs (#2921)",
+          "disposition": "excluded",
+          "reason": "Documentation anchor only."
+        },
+        {
+          "order": 19,
+          "fix_sha": "17251573cde0f6d00f1b49badc6bc0f0d5c111bd",
+          "subject": "Fix entrypoints docs (#2923)",
+          "disposition": "excluded",
+          "reason": "Documentation only."
+        },
+        {
+          "order": 20,
+          "fix_sha": "af73ce4793bf38edf11a16e959ef0d8a0dbf6c1f",
+          "subject": "Fix compatibility with pyright 1.1.394 (#2855)",
+          "disposition": "excluded",
+          "reason": "Pyright compatibility change; no upstream regression test."
+        },
+        {
+          "order": 21,
+          "fix_sha": "f84395c517c3c3c9e793f7988fd3f954da293ec6",
+          "subject": "Minimal fix to CI (#2884)",
+          "disposition": "excluded",
+          "reason": "CI-oriented update without an upstream regression test."
+        },
+        {
+          "order": 22,
+          "fix_sha": "5dd628854c0b61bbdc07f22004c5da8fa8ee9481",
+          "subject": "Fix read the docs configuration (#2850)",
+          "disposition": "excluded",
+          "reason": "Documentation build configuration only."
+        },
+        {
+          "order": 23,
+          "fix_sha": "8fcf9b0c5bbfcc9231298d76cde29ae8b0fc50d0",
+          "subject": "CHANGES: fix rst markup.",
+          "disposition": "excluded",
+          "reason": "Changelog markup only."
+        },
+        {
+          "order": 24,
+          "fix_sha": "4ffa1ef3b6d23208f65ac54f688f02856aa0d660",
+          "subject": "Correct click.edit typing (#2804)",
+          "disposition": "excluded",
+          "reason": "Type annotations only, no behavioral regression test."
+        },
+        {
+          "order": 25,
+          "fix_sha": "fde47b4b4f978f179b9dff34583cb2b99021f482",
+          "subject": "Fix issues previously type ignored.",
+          "disposition": "excluded",
+          "reason": "Removed typing ignores without an upstream regression test."
+        },
+        {
+          "order": 26,
+          "fix_sha": "1787497713fa389435ed732c9b26274c3cdc458d",
+          "subject": "Added functionality to set flag_value correctly when using envvar (#2788)",
+          "disposition": "excluded",
+          "reason": "Added flag environment-value behavior. No specific green introducing PR was established for the pre-existing absence of the behavior."
+        },
+        {
+          "order": 27,
+          "fix_sha": "c326df95e9e3da0425360e030413f6a3ee25fdee",
+          "subject": "Fix closing of callbacks on CLI exit (#2680)",
+          "disposition": "excluded",
+          "reason": "The new callback close on Context.exit addresses older missing cleanup. No specific introducing PR with verified green CI was identified."
+        },
+        {
+          "order": 28,
+          "fix_sha": "1a4d8c1bb1e8f8e214ede7223bd2c05dc2ce006a",
+          "subject": "Fix metavar for Choice options when show_choices=False (#2365)",
+          "disposition": "excluded",
+          "reason": "Choice help/display behavior predates the fix. A historical introducing PR with a successful retained test run was not established."
+        },
+        {
+          "order": 29,
+          "fix_sha": "9c5e989d52509498ce78a4015ebc7d9408f70c56",
+          "subject": "remove suffixes from generated command name (#2604)",
+          "disposition": "excluded",
+          "reason": "Added a command-naming feature; an existing user-requested suffix convention does not identify a specific regressing merged PR."
+        },
+        {
+          "order": 30,
+          "fix_sha": "f45198a3bcaf41d72d31273f9e6a2e3dfeccd19b",
+          "subject": "Fix typo in options docs: here -> here's (#2569)",
+          "disposition": "excluded",
+          "reason": "Documentation typo only."
+        }
+      ]
+    },
+    {
+      "repo_url": "https://github.com/pytest-dev/pytest",
+      "upstream_tip": "2887015cade4757385308e7a7d8083557fc637e2",
+      "branch": "main",
+      "stop_reason": "Language stratum filled at the 29th candidate.",
+      "eligible_commits": [
+        {
+          "order": 1,
+          "fix_sha": "f9554ee56d264da285f3951ebfdf6f1d59ba4077",
+          "subject": "Fix doctest option flags leaking between docstrings (#15033)",
+          "disposition": "excluded",
+          "reason": "Issue #9924 and the doctest runner state leakage predate the recent fix. The earlier runtime path reaches fbc45be83f (2018); no CI-backed introducing PR was identified."
+        },
+        {
+          "order": 2,
+          "fix_sha": "56a92c19d4a71152c594726efc9deb5f0e126e99",
+          "subject": "Merge pull request #15053 from bluetech/showfixtures-item-lineno",
+          "disposition": "excluded",
+          "reason": "Fixture line numbering inherited a longstanding +1 on an already 1-based Python attribute. Available history does not establish a green introducing PR for the incorrect line calculation."
+        },
+        {
+          "order": 3,
+          "fix_sha": "99ab2acccff15f757260a1e1fbb0d2a47fc01041",
+          "subject": "Merge pull request #14972 from bluetech/testing-fix",
+          "disposition": "excluded",
+          "reason": "Test environment cleanup only."
+        },
+        {
+          "order": 4,
+          "fix_sha": "f8ad1f6f95307ed5b7da9b73f1c585695bf2b51a",
+          "subject": "Merge pull request #14989 from 15r10nk/fix-stale-cached-bytecode-on-file-move",
+          "disposition": "excluded",
+          "reason": "The regression test imports the fix-only helper _imp_fix_co_filename before exercising the behavior. On an earlier checkout that would be an import error rather than a behavioral failure."
+        },
+        {
+          "order": 5,
+          "fix_sha": "a453d653f92bfbdbfe47d2af9bfd8801860ff9e3",
+          "subject": "Merge pull request #15032 from RonnyPfannschmidt/fix/help-text-wrapping",
+          "disposition": "excluded",
+          "reason": "The PR identifies the help formatter introduced by #6817. No retained historical check rollup found for its merge or PR head."
+        },
+        {
+          "order": 6,
+          "fix_sha": "aceb21ab2fa19f91282adfdb978a6ae252b3b020",
+          "subject": "Merge pull request #14984 from bluetech/arg2node2fixturedef",
+          "disposition": "excluded",
+          "reason": "The reported historical failure is quadratic collection time. The PR's new tests exercise compatibility fallbacks; neither test provides a deterministic witness of that slowdown."
+        },
+        {
+          "order": 7,
+          "fix_sha": "86c6c354e19d0c8713bb47d6cb1c4aaebea7cb6a",
+          "subject": "Merge pull request #15006 from RonnyPfannschmidt/fix-15005-decimal-outside-float-range",
+          "disposition": "excluded",
+          "reason": "The finite Decimal/float-conversion guard predates the recent fix. The additional display regression traces to #13543, without a retained test workflow on its landed SHA. No qualifying introduction was established."
+        },
+        {
+          "order": 8,
+          "fix_sha": "0fabaa620d204fd040066eefd2a3ea2aad8d84cc",
+          "subject": "Merge pull request #14669 from ishaanlabs-gg/docs-fixture-hooks-runtest",
+          "disposition": "excluded",
+          "reason": "Fixture documentation change, not a historical production fix."
+        },
+        {
+          "order": 9,
+          "fix_sha": "472b4de93d83c118e0d089a34918fd1210d9ebc8",
+          "subject": "Merge pull request #14969 from Irahan2/fix-10644-monkeypatch-inherited-attr",
+          "disposition": "excluded",
+          "reason": "Issue #10644 concerns inherited attributes in a longstanding monkeypatch undo implementation. No green introducing PR for the observed defect was established."
+        },
+        {
+          "order": 10,
+          "fix_sha": "ae777851d8b324de5eb3d0e860c28b219ce3fcd8",
+          "subject": "Merge pull request #14910 from sharonyao1127/fix-monkey-patch-delattr-setitem-delitem-stale-undo",
+          "disposition": "excluded",
+          "reason": "The historical monkeypatch undo-stack behavior reaches 2015 source and there was no confirmed green introducing PR for the defect."
+        },
+        {
+          "order": 11,
+          "fix_sha": "adc4c54cf3bd5c6c56293bd4e8a2729ce2a5d8d9",
+          "subject": "doc: fix three dead reference links (#14977)",
+          "disposition": "excluded",
+          "reason": "Documentation reference links only."
+        },
+        {
+          "order": 12,
+          "fix_sha": "51e9a9f148cd2509a31e3fa0d2b1b3204c2b0dd7",
+          "subject": "Merge pull request #14447 from RonnyPfannschmidt/ronny/fix-14445-assert-walrus",
+          "disposition": "excluded",
+          "reason": "Walrus handling traces to #10758, #11041 and #11414 in 2023. No retained check rollup for the corresponding introducing code was established."
+        },
+        {
+          "order": 13,
+          "fix_sha": "c7f9e75c5d3b04bf96e8389a9eac6d98da2be8f4",
+          "subject": "Merge pull request #14284 from oaksprout/fix-nested-caplog-filtering",
+          "disposition": "excluded",
+          "reason": "The affected caplog.filtering method was introduced in #11625. Its historical check rollup was unavailable."
+        },
+        {
+          "order": 14,
+          "fix_sha": "b0de7356b509ed01777a485662e05a9dc8e23c67",
+          "subject": "fix: raise on any nested container in approx, not only same-type (#14934)",
+          "disposition": "excluded",
+          "reason": "Issue #10210 predates the June 2026 refactor that inlined _check_type. The refactor continued an existing restriction and cannot be attributed as the introducing PR."
+        },
+        {
+          "order": 15,
+          "fix_sha": "75e6815c55ac66dacf033ababa40c2a91b82e99c",
+          "subject": "Merge pull request #14649 from EternalRights/fix-exceptiongroup-tracebackhide",
+          "disposition": "excluded",
+          "reason": "Group traceback fallback dates to #10209 with later filtering in #13380; neither landed revision has a recoverable historical test receipt."
+        },
+        {
+          "order": 16,
+          "fix_sha": "d7f61905d625e8e621d8c0157d0a4f23f0b78290",
+          "subject": "Merge pull request #14755 from seifertm/yield_fixture_removal",
+          "disposition": "excluded",
+          "reason": "Scheduled removal of deprecated yield_fixture; no preceding verified defect introduction."
+        },
+        {
+          "order": 17,
+          "fix_sha": "977575388358e8c00b77a397546304c91dc5794b",
+          "subject": "Merge pull request #14811 from EternalRights/fix-config-getini-string-validation",
+          "disposition": "excluded",
+          "reason": "Introduces a deprecation warning for a previously accepted ini value. The new warning expectation does not demonstrate a regressed earlier contract."
+        },
+        {
+          "order": 18,
+          "fix_sha": "d724e161fbe681edc8dff8308d6523f4f59623a4",
+          "subject": "Merge pull request #14774 from The-Compiler/deprecate-class-fixt-higher-scope",
+          "disposition": "excluded",
+          "reason": "Introduces a deprecation for class-scoped fixture methods. No historically regressed requirement demonstrated."
+        },
+        {
+          "order": 19,
+          "fix_sha": "efa117ad49ce197c5971b12310d53b73ed678d92",
+          "subject": "[ruff] Apply unsafe autofixes from ruff 0.16 (#14913)",
+          "disposition": "excluded",
+          "reason": "Automatic Ruff hygiene changes; no upstream regression witness for a specific introducing PR."
+        },
+        {
+          "order": 20,
+          "fix_sha": "d89ac92ef0d7eb924e2831f334ba942b739ca4ae",
+          "subject": "Merge pull request #14897 from Pierre-Sassoulas/ruff-safe-autofixes",
+          "disposition": "excluded",
+          "reason": "Automatic Ruff hygiene changes; no upstream regression witness for a specific introducing PR."
+        },
+        {
+          "order": 21,
+          "fix_sha": "c0ab40c93b3a6bc0c1d586f5c313b265f7ceabed",
+          "subject": "Merge pull request #14903 from RonnyPfannschmidt/fix-10745-cheaper-recursion-tracebacks",
+          "disposition": "excluded",
+          "reason": "The reported recursion path issue #10745 predates the change; the old behavior concerns expensive trace formatting. A distinct CI-backed inducing change and deterministic witness for it were not established."
+        },
+        {
+          "order": 22,
+          "fix_sha": "d6f66d42df86624ed128b84ce57df3d173fe1b95",
+          "subject": "Merge pull request #14865 from RonnyPfannschmidt/fix-14864-samefile-zero-file-id",
+          "disposition": "excluded",
+          "reason": "The zero-file-ID fallback traces to 107f2c65e in the 2025 change for Windows short paths. No retained historical check rollup on that source revision."
+        },
+        {
+          "order": 23,
+          "fix_sha": "e739014f38d284f1ce57745cdd4e13392fb56165",
+          "subject": "Fix duplicated exception chain output when an exception group has a cause (#14829)",
+          "disposition": "excluded",
+          "reason": "Group exception rendering inherited the native-formatting fallback added by #10209. No retained upstream CI receipt established for that root."
+        },
+        {
+          "order": 24,
+          "fix_sha": "aa4c208fc0f11f0572cf010f72fe497f46e81ec1",
+          "subject": "Merge pull request #14875 from royy92/fix-6997",
+          "disposition": "excluded",
+          "reason": "Teardown phase presentation for xfail addressed issue #6997. No identifiable green inducing PR for the originally missing phase label."
+        },
+        {
+          "order": 25,
+          "fix_sha": "d45fc1c74989e7c71093cc8c24a775c0cf56bba6",
+          "subject": "Merge pull request #14780 from ace2016/fix-9436-xfail-traceback",
+          "disposition": "excluded",
+          "reason": "Traceback formatting costs for xfail(run=False) address issue #9436. No CI-backed inducing PR established for the historical behavior."
+        },
+        {
+          "order": 26,
+          "fix_sha": "b9353807eb8c4d7232556138f9e81ce53556f43c",
+          "subject": "Merge pull request #14833 from ace2016/fix-13354-marker-default",
+          "disposition": "excluded",
+          "reason": "Extends get_closest_marker to accept MarkDecorator as a default. No upstream evidence that a particular earlier PR broke a supported default."
+        },
+        {
+          "order": 27,
+          "fix_sha": "5fd2be03b1f8b5eef48d507d001ebf0a82e875a1",
+          "subject": "Merge pull request #14127 from RonnyPfannschmidt/fix-2781-strict-markers-m-expression",
+          "disposition": "excluded",
+          "reason": "Adds marker-name validation to -m under strict markers in response to issue #2781; no previously working contract and inducing PR established."
+        },
+        {
+          "order": 28,
+          "fix_sha": "0d6fbdeffa57c796123f62f81f7dd370d9b7ecdc",
+          "subject": "Fix duplicated exception chain output for exceptions without a traceback (#14781)",
+          "disposition": "excluded",
+          "reason": "Issue #8321 predates the change. The duplicate native formatting for traceback-less causes reaches older source without a verified CI-backed introducing PR."
+        },
+        {
+          "order": 29,
+          "fix_sha": "224e9ef86758841a716c43a2bc711e1f56934528",
+          "subject": "Merge pull request #14754, handle infinite relative tolerance for timedelta values",
+          "disposition": "included",
+          "reason": "Accepted py-a-03. #14466 introduced float relative tolerance for timedelta and passed infinity into timedelta multiplication. Fixed by #14754. The same extracted upstream test returned OverflowError on #14466 and passed after #14754."
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "seed_buggy_pr": "https://github.com/pallets/click/pull/1572",
+      "search_horizon_end": "2026-10-01",
+      "candidates": [
+        {
+          "pr": "https://github.com/pallets/click/pull/3186",
+          "disposition": "excluded",
+          "reason": "Changed Windows-only open_url. The tree contains no existing upstream launch/open_url behavior test for the modified path."
+        },
+        {
+          "pr": "https://github.com/pallets/click/pull/2969",
+          "disposition": "excluded",
+          "reason": "Later PR #3653 explicitly identifies #2969 as the regression that broke ANSI stripping in prompts."
+        },
+        {
+          "pr": "https://github.com/pallets/click/pull/2805",
+          "disposition": "included",
+          "case_id": "py-a-control-01",
+          "reason": "Default lookup changed. The exact same behavioral test blob passed 39 tests at parent and head. No explicit first-parent reversion or merged PR body referencing 2805 found from 2026-04-30 through the cutoff."
+        }
+      ]
+    }
+  ]
+}

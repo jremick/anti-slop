@@ -1,0 +1,34 @@
+{
+  "id": "py-a-control-01",
+  "kind": "control",
+  "repo_url": "https://github.com/pallets/click",
+  "license": "BSD-3-Clause",
+  "language": "Python",
+  "parent_sha": "d2e4a42ff410d92e88293f3552422a4a284c749b",
+  "buggy_sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+  "fix_sha": null,
+  "pr_or_issue_url": "https://github.com/pallets/click/pull/2805",
+  "fix_url": null,
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "tests/test_defaults.py"
+  ],
+  "regression_test_cmd": null,
+  "test_paths": [],
+  "notes": "Parameter typing improvements changed the default lookup. The exact same existing default-behavior module (Git blob 49f0ac6ed0bd2d5f749e7f78d0e99e0c35a82c39) passed 39 tests on both parent and head. No merged PR body referenced #2805 in GitHub search from 2026-04-30 through 2026-10-01 and no explicit revert was found by first-parent history at the frozen cutoff. This is a bounded negative label.",
+  "failure_class": "control",
+  "environment": "click-pytest",
+  "ci": {
+    "sha": "ddede2147c9370ab8275f81db4826b6895d2e7dc",
+    "url": "https://github.com/pallets/click/actions/runs/25138650293/job/73683062771",
+    "name": "3.12"
+  },
+  "base_pass": "^39 passed in ",
+  "regression_pass": null,
+  "regression_fail": null,
+  "causal_sites": []
+}

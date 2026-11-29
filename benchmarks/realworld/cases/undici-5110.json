@@ -1,0 +1,79 @@
+{
+  "id": "undici-5110",
+  "kind": "buggy",
+  "repo_url": "https://github.com/nodejs/undici",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "parsing",
+  "parent_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+  "buggy_sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+  "fix_sha": "76ce759d6917273983292f5ba79e3b9608b3d69e",
+  "pr_or_issue_url": "https://github.com/nodejs/undici/pull/5110",
+  "fix_url": "https://github.com/nodejs/undici/pull/5940",
+  "ci": {
+    "sha": "5c96f7d267cb871fd5eaaf979ebef39b7e6e0307",
+    "url": "https://github.com/nodejs/undici/actions/runs/24927656956/job/73000212451",
+    "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=HEAD keep-alive header reuses socket when connection header is fragmented",
+    "test/client-keep-alive.js"
+  ],
+  "regression_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/m1-head-keep-alive.js"
+  ],
+  "test_paths": [
+    "test/client-keep-alive.js"
+  ],
+  "base_pass": "ok 1 - HEAD keep-alive header reuses socket when connection header is fragmented",
+  "regression_pass": "ok 1 - close before keep-alive",
+  "regression_fail": "Data after .Connection: close.",
+  "environment": "undici-test-plan",
+  "causal_sites": [
+    {
+      "path": "lib/dispatcher/client-h1.js",
+      "start": 450,
+      "end": 452,
+      "codes": []
+    }
+  ],
+  "notes": "The refactor overwrote the keep-alive decision with each Connection field. The selected HEAD test sends close followed by keep-alive. It passed on the first parent, failed when the client reused the closed connection on the introducing revision, and passed after the upstream fix. The extracted file includes the exact upstream imports, test body and one parameter row; the server uses a local ephemeral port.",
+  "test_slices": [
+    {
+      "source": "test/client-keep-alive.js",
+      "destination": "test/m1-head-keep-alive.js",
+      "ranges": [
+        [
+          1,
+          2
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          437,
+          439
+        ],
+        [
+          443,
+          443
+        ],
+        [
+          447,
+          492
+        ]
+      ]
+    }
+  ]
+}

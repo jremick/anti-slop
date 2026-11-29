@@ -1,0 +1,32 @@
+{
+  "id": "undici-5109-control",
+  "kind": "control",
+  "repo_url": "https://github.com/nodejs/undici",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "control",
+  "parent_sha": "94c9dea3ff87bd57f768ee5eede81c407cf03b47",
+  "buggy_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+  "fix_sha": null,
+  "pr_or_issue_url": "https://github.com/nodejs/undici/pull/5109",
+  "fix_url": null,
+  "ci": {
+    "sha": "c177a2d9c188d692ce62d004343f6d3641edb64a",
+    "url": "https://github.com/nodejs/undici/actions/runs/24921165867/job/72989132254",
+    "name": "Test and Coverage with Node.js 24 on ubuntu-latest / Test and Coverage with Node.js 24 on ubuntu-latest"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/cache-interceptor/sqlite-cache-store-tests.js"
+  ],
+  "regression_test_cmd": null,
+  "test_paths": [],
+  "base_pass": "ok \\d+ - vary directives used to decide which response to use",
+  "regression_pass": null,
+  "regression_fail": null,
+  "environment": "undici-fake-timers",
+  "causal_sites": [],
+  "notes": "Immediately precedes #5110. The SQLite suite passes on parent and landed revision, including the existing Vary behavior test. Through 2026-10-01 UTC, the later SQLite changes touched counts, streaming, cache directives and compression; none reversed or corrected persistence of Vary on row updates. The landed CI run was cancelled. The PR-head CI passed, and Git records identical root trees (4988b0fed9b981475e1cc7d62c80429c45e8bffe)."
+}

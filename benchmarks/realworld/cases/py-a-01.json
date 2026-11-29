@@ -1,0 +1,50 @@
+{
+  "id": "py-a-01",
+  "kind": "buggy",
+  "repo_url": "https://github.com/pallets/click",
+  "license": "BSD-3-Clause",
+  "language": "Python",
+  "parent_sha": "c5cced7b3096804567688df645194e3ed3dfa88b",
+  "buggy_sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+  "fix_sha": "fc5c7f45da0a4443f60ba2d322fe4bf829977739",
+  "pr_or_issue_url": "https://github.com/pallets/click/pull/1572",
+  "fix_url": "https://github.com/pallets/click/pull/3764",
+  "base_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "tests/test_termui.py"
+  ],
+  "regression_test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "--tb=short",
+    "tests/test_termui.py::test_tempfile_pager_closes_file_before_unlink"
+  ],
+  "test_paths": [
+    "tests/test_termui.py"
+  ],
+  "notes": "The file-like pager first shipped in the introducing PR. When a caller raises inside the context manager, its open file reaches unlink before close and Windows masks the original error. The upstream portable spy observes the handle open. The red arm reported one assertion failure and one teardown error: pytest promoted the resource warning for that same unclosed file on CPython 3.12.",
+  "failure_class": "error-propagation",
+  "environment": "click-pytest",
+  "ci": {
+    "sha": "c69643b60cf971cd5d8e5d3902632807ceab9b8f",
+    "url": "https://github.com/pallets/click/actions/runs/25139347920/job/73685305428",
+    "name": "3.12"
+  },
+  "base_pass": "^\\d+ passed, \\d+ skipped in ",
+  "regression_pass": "^1 passed in ",
+  "regression_fail": "^E\\s+assert \\[\\[False\\]\\] == \\[\\[True\\]\\]$",
+  "causal_sites": [
+    {
+      "path": "src/click/_termui_impl.py",
+      "start": 583,
+      "end": 588,
+      "codes": []
+    }
+  ]
+}

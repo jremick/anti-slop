@@ -1,0 +1,47 @@
+{
+  "id": "fastify-6932",
+  "kind": "buggy",
+  "repo_url": "https://github.com/fastify/fastify",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "api-contract",
+  "parent_sha": "3efe8748335fea67b7006773a8ea28dd4abc8724",
+  "buggy_sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+  "fix_sha": "19d5be0daf1c0daace758efe3ea788f924ca1224",
+  "pr_or_issue_url": "https://github.com/fastify/fastify/pull/6932",
+  "fix_url": "https://github.com/fastify/fastify/pull/7054",
+  "ci": {
+    "sha": "eaff726a68c629c1aedc99f96b3c4b95dfdb38d1",
+    "url": "https://github.com/fastify/fastify/actions/runs/31715920233/job/94500484657",
+    "name": "pnpm (26, ubuntu-latest, 10)"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/reply-media-type.test.js"
+  ],
+  "regression_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=reply.mediaType should match the content-type set via raw.setHeader",
+    "test/reply-media-type.test.js"
+  ],
+  "test_paths": [
+    "test/reply-media-type.test.js"
+  ],
+  "base_pass": "(?m)^# pass 6$",
+  "regression_pass": "(?ms)^ok 1 - reply\\.mediaType should match the content-type set via raw\\.setHeader.*^# pass 1$",
+  "regression_fail": "(?s)not ok 1 - reply\\.mediaType should match the content-type set via raw\\.setHeader.*?\\+ undefined\\s+- \\'application/json\\'.*?ERR_ASSERTION",
+  "environment": "fastify-v6",
+  "causal_sites": [
+    {
+      "path": "lib/reply.js",
+      "start": 96,
+      "end": 100,
+      "codes": []
+    }
+  ],
+  "notes": "The introducing PR creates the mediaType getter and its six tests. It reads Fastify-managed headers and misses a Content-Type set on the raw response. The later test expects application/json and receives undefined. The successful historical pnpm job ran the unit and type suites on the landed SHA; a separate unit matrix was cancelled."
+}

@@ -1,0 +1,480 @@
+{
+  "stratum": "JavaScript B",
+  "frame_utc": [
+    "2022-01-01T00:00:00Z",
+    "2026-10-01T23:59:59Z"
+  ],
+  "ordering": "git log <upstream_tip> --first-parent --since=2022-01-01T00:00:00Z --until=2026-10-01T23:59:59Z --format=%H%x09%s; filter the subject with fix|regress|revert|handle|restore|correct, case-insensitive.",
+  "repositories": [
+    {
+      "repo_url": "https://github.com/tj/commander.js",
+      "upstream_tip": "a5a7dc084d4d2b7932e85ca049c5204e50a2c721",
+      "matching_subjects": 18,
+      "screened": [
+        {
+          "order": 1,
+          "fix_sha": "130cf3a9d0dab501f295674166994b41982546a7",
+          "subject": "fix: increment inspector port for --inspect-wait (#2630)",
+          "disposition": "excluded",
+          "reason": "Inspector-port support landed in 2019 as #991. No retained passing checks, commit statuses or Actions runs on merge or head; the later --inspect-wait flag is also a compatibility extension."
+        },
+        {
+          "order": 2,
+          "fix_sha": "a6bcd2ec188dd684c11076ea74747b46eb32f44c",
+          "subject": "fix: accept uppercase E exponent in negative number args (#2544)",
+          "disposition": "excluded",
+          "reason": "The negative-number matcher originated in #2339. No retained passing check, commit status or Actions run on merge or head. The original tests used Jest; the later tests use node:test."
+        },
+        {
+          "order": 3,
+          "fix_sha": "225abe37ca4503de4dc9a04e9bef8d536121d169",
+          "subject": "docs: fix two syntax errors in JSDoc @example blocks (#2536)",
+          "disposition": "excluded",
+          "reason": "JSDoc examples only; no regression test."
+        },
+        {
+          "order": 4,
+          "fix_sha": "ba6d13ddb4243e5913367734f8c159089ffe7834",
+          "subject": "Fix release dates in changelog (#2523)",
+          "disposition": "excluded",
+          "reason": "Changelog dates only."
+        },
+        {
+          "order": 5,
+          "fix_sha": "2619c99a193792d6700b0a1f8bb4b1075558a56c",
+          "subject": "Fix example code in Readme_zh-CN.md (#2313)",
+          "disposition": "excluded",
+          "reason": "Translated README example only."
+        },
+        {
+          "order": 6,
+          "fix_sha": "49423a288b6561190461bf91231a18085e60dad4",
+          "subject": "Add save/restore state to allow multiple calls to parse (#2299)",
+          "disposition": "excluded",
+          "reason": "The parent README explicitly instructs callers to create a new program when parsing multiple times. PR #2299 adds previously unsupported behavior."
+        },
+        {
+          "order": 7,
+          "fix_sha": "b95ea4479a27fefb1e311454930ccaf3ab58b723",
+          "subject": "Fix some JSDoc lint issues (#2181)",
+          "disposition": "excluded",
+          "reason": "Documentation/lint adjustments without new behavioral test."
+        },
+        {
+          "order": 8,
+          "fix_sha": "f7b84757065d6dda0a128f80405e4d8dc218edd7",
+          "subject": "Fix: Use `node`-prefixed requires for builtins (#2170)",
+          "disposition": "excluded",
+          "reason": "Built-in module import prefix change without an upstream regression test."
+        },
+        {
+          "order": 9,
+          "fix_sha": "591fc4bcaa2ea56bb76213fac4c0ab6ab9b4f233",
+          "subject": "Merge branch 'fix/grammar' of github.com:aweebit/commander.js into aweebit-fix/grammar",
+          "disposition": "excluded",
+          "reason": "Grammar changes limited to prose."
+        },
+        {
+          "order": 10,
+          "fix_sha": "14edbca77567d451fa6dd3bc43a9af0ce6277dbe",
+          "subject": "Revert factory function reexport (#2014)",
+          "disposition": "excluded",
+          "reason": "PR #2014 reverts #2013 and comments out tests; its fix supplies no new test that fails on #2013."
+        },
+        {
+          "order": 11,
+          "fix_sha": "c1171729b7aa79e4b0ef3f4687e7f8615bfddb9e",
+          "subject": "Fix help for commands with executable handler & only a short help flag",
+          "disposition": "excluded",
+          "reason": "Production code only, no fixed-side regression test."
+        },
+        {
+          "order": 12,
+          "fix_sha": "f3431d1571a7c55d0606b2ddb85310a454df1a2d",
+          "subject": "Revert \"Fix version() parameter type\"",
+          "disposition": "excluded",
+          "reason": "Reverts type declaration without an upstream regression test."
+        },
+        {
+          "order": 13,
+          "fix_sha": "14fb529183d9c46ae5b8611ac70bdcb2b62e54f0",
+          "subject": "Fix version() parameter type",
+          "disposition": "excluded",
+          "reason": "Type declaration only, no new upstream test."
+        },
+        {
+          "order": 14,
+          "fix_sha": "68a427658ce11de1118d2b5b2ceb95133d1fce99",
+          "subject": "Fix executableDir() return type",
+          "disposition": "excluded",
+          "reason": "Type regression fixture present, but neither #1571 merge nor head has a retained successful status, check or workflow."
+        },
+        {
+          "order": 15,
+          "fix_sha": "2dc745860503374213aac901da1783649a6ff462",
+          "subject": "Fix indentation",
+          "disposition": "excluded",
+          "reason": "Dependabot indentation only."
+        },
+        {
+          "order": 16,
+          "fix_sha": "752900d84931eeaabcc3cbb00d89b5c0f502bb4f",
+          "subject": "Lint fixes for latest rules",
+          "disposition": "excluded",
+          "reason": "Type-test lint cleanup with no production repair."
+        },
+        {
+          "order": 17,
+          "fix_sha": "0e29b3dc51e76cd073019aae0e9d6cbdfbd4d92f",
+          "subject": "Fix the typo",
+          "disposition": "excluded",
+          "reason": "Translated README typo only."
+        },
+        {
+          "order": 18,
+          "fix_sha": "997655dea2783323ffaddb2ddb5fb8786a73ad61",
+          "subject": "Fix syntax errors in migration example (#1692)",
+          "disposition": "excluded",
+          "reason": "Changelog example only."
+        }
+      ],
+      "stop_reason": "Frame exhausted."
+    },
+    {
+      "repo_url": "https://github.com/yargs/yargs-parser",
+      "upstream_tip": "6b28cdcd68a68f19738c38f5c9595c45aa0bdf33",
+      "matching_subjects": 8,
+      "screened": [
+        {
+          "order": 1,
+          "fix_sha": "60f2db5dacde1e94f960ce0941a717f3f422f865",
+          "subject": "fix: unknown-options-as-args now respects short-option-groups (#510)",
+          "disposition": "excluded",
+          "reason": "Unknown-option recognition and the hasAllShortFlags path trace to #181. No retained successful CI on the merged commit or tree candidate."
+        },
+        {
+          "order": 2,
+          "fix_sha": "ccc3634e324458d15789d8e9bd81851b178f21b5",
+          "subject": "fix: preserve negative number handling when short-option-groups:false (#511)",
+          "disposition": "excluded",
+          "reason": "The short-option-group negative branch predates the repository TypeScript migration. Source history traces the feature to cb73c19 in 2016 with no verified merged introducing PR; checked later #179 also lacks retained CI."
+        },
+        {
+          "order": 3,
+          "fix_sha": "cea8972ad169121c32a9a67693e5eb11dd3dc001",
+          "subject": "fix: remove inaccurate and unnecessary regexp used by unknown-options-as-args (#508)",
+          "disposition": "excluded",
+          "reason": "The flag-ending regular expressions trace to #181, whose merge and head lack retained green CI."
+        },
+        {
+          "order": 4,
+          "fix_sha": "d69f9c3a91c3ad2f9494d0a94e29a8b76c41b81b",
+          "subject": "fix(typescript): ignore .cts files during publish (#454)",
+          "disposition": "excluded",
+          "reason": "Packaging manifest only; no regression test."
+        },
+        {
+          "order": 5,
+          "fix_sha": "d07bcdbe43075f7201fbe8a08e491217247fe1f1",
+          "subject": "fix: node version check now uses process.versions.node (#450)",
+          "disposition": "excluded",
+          "reason": "Production/runtime change and coverage configuration only; no fixed-side regression test."
+        },
+        {
+          "order": 6,
+          "fix_sha": "c474bc10c3aa0ae864b95e5722730114ef15f573",
+          "subject": "fix(halt-at-non-option): prevent known args from being parsed when \"unknown-options-as-args\" is enabled (#438)",
+          "disposition": "excluded",
+          "reason": "The option feature is from #181 and the -- exception from #207. No retained successful CI on either candidate merge or head."
+        },
+        {
+          "order": 7,
+          "fix_sha": "4f1060b50759fadbac3315c5117b0c3d65b0a7d8",
+          "subject": "fix: parse options ending with 3+ hyphens (#434)",
+          "disposition": "excluded",
+          "reason": "The overly permissive three-hyphen check traces to #354; neither merge nor PR head has a retained successful CI receipt."
+        },
+        {
+          "order": 8,
+          "fix_sha": "b00eb87b4860a890dd2dab0d6058241bbfd2b3ec",
+          "subject": "fix: return deno env object (#432)",
+          "disposition": "excluded",
+          "reason": "Deno support came from #295. No retained successful CI on merge or head. The historical Deno test also imports remote modules."
+        }
+      ],
+      "stop_reason": "Frame exhausted."
+    },
+    {
+      "repo_url": "https://github.com/npm/node-semver",
+      "upstream_tip": "b37b033b585ad5e575afeccadb426ea41bc6cea4",
+      "matching_subjects": 53,
+      "screened": [
+        {
+          "order": 1,
+          "fix_sha": "9c8692ae05416e9dbe88d95ffe2b80e6964550fe",
+          "subject": "fix: include prereleases in tilde range lower bound with includePrerelease (#878)",
+          "disposition": "excluded",
+          "reason": "The historical includePrerelease behavior traces to ce969d1 and ba19e8f. GitHub returned no associated pull for either commit; no introducing merged PR with green CI established."
+        },
+        {
+          "order": 2,
+          "fix_sha": "e583226b165edd6530502cf731eda334527af6fe",
+          "subject": "fix: reject numeric segments after x-ranges",
+          "disposition": "excluded",
+          "reason": "The x-range wildcard fallback predates the 2019 module split, with no unambiguous merged introducing PR established."
+        },
+        {
+          "order": 3,
+          "fix_sha": "046da7f527cc72a482b5dea8cb59392be65bf186",
+          "subject": "fix: align caret includePrerelease lower bounds (#872)",
+          "disposition": "excluded",
+          "reason": "The caret lower-bound history includes 044c54c and 059a5ad. GitHub returned no associated pull for either candidate."
+        },
+        {
+          "order": 4,
+          "fix_sha": "bea6028694a75e840f48b288ac019e9644cfe6e8",
+          "subject": "fix: increment dotted prerelease identifiers (#870)",
+          "disposition": "excluded",
+          "reason": "The prerelease identifier prefix feature originates in 8e84b19. No associated pull returned. The 2022 comparison adjustment #380 has no retained successful CI."
+        },
+        {
+          "order": 5,
+          "fix_sha": "17aa702d91166472b197a2ea768f085083bee2e4",
+          "subject": "fix: strip build metadata before comparator trimming (#869)",
+          "disposition": "excluded",
+          "reason": "The long build-identifier limits derive from historical regular-expression hardening; excluded the input-length/security-related lineage."
+        },
+        {
+          "order": 6,
+          "fix_sha": "5f3ca133e040210b6ea80c350a1d61d9da02e722",
+          "subject": "fix: handle prerelease bounds in subset (#867)",
+          "disposition": "excluded",
+          "reason": "The subset implementation including the erroneous comparator check traces to #321. No retained successful CI on either merge or head."
+        },
+        {
+          "order": 7,
+          "fix_sha": "3905343045dc293c3694d5e46170b1bb1fb5cf58",
+          "subject": "fix: Warn when defaulting to --inc=patch in CLI",
+          "disposition": "excluded",
+          "reason": "Adds a warning for a long-supported CLI default. No earlier merged PR introducing an incorrect result was identified."
+        },
+        {
+          "order": 8,
+          "fix_sha": "c368af612e521767e960419e6388c5129c857984",
+          "subject": "docs: fix typos in documentation (#853)",
+          "disposition": "excluded",
+          "reason": "Documentation/code-comment typo; no behavioral test."
+        },
+        {
+          "order": 9,
+          "fix_sha": "37776c31e2f3448fd852c975888e37b03efe9afe",
+          "subject": "docs: fix BNF grammar to distinguish prerelease from build identifiers (#846)",
+          "disposition": "excluded",
+          "reason": "Grammar document/BNF corrections only."
+        },
+        {
+          "order": 10,
+          "fix_sha": "a29faa5f3309a01c8e5aeb965fb5c02c4c4e80e2",
+          "subject": "fix(cli): pass options to semver.valid() for loose version validation (#835)",
+          "disposition": "excluded",
+          "reason": "The loose-validation precheck traces to the version-coercion work in #215; merge and head have no retained successful CI."
+        },
+        {
+          "order": 11,
+          "fix_sha": "1d28d5e82de16163daf721a7c76fff93e0d333ab",
+          "subject": "docs: fix typos and update -n CLI option documentation (#836)",
+          "disposition": "excluded",
+          "reason": "Typographical corrections; no behavioral failure fixture."
+        },
+        {
+          "order": 12,
+          "fix_sha": "e37e0ca0b5fc910d2b1948d25dbc83cc3a0921ea",
+          "subject": "fix: faster paths for compare (#813)",
+          "disposition": "excluded",
+          "reason": "Optimizes compare performance; newly added tests exercise fast paths without demonstrating an earlier wrong result."
+        },
+        {
+          "order": 13,
+          "fix_sha": "2471d7543e2e63d9d95358e2405e7e1cde926c36",
+          "subject": "fix: x-range build metadata support",
+          "disposition": "excluded",
+          "reason": "Build-metadata range parsing predates the 2019 module split. No specific earlier merged PR with verified green CI established."
+        },
+        {
+          "order": 14,
+          "fix_sha": "fcafb61ed566ff8ccf24818dd94b76738f037aa4",
+          "subject": "fix: add missing `'use strict'` directives (#780)",
+          "disposition": "excluded",
+          "reason": "Adds strict directives; no new behavioral assertion demonstrating a fixed bug."
+        },
+        {
+          "order": 15,
+          "fix_sha": "c99f336fa3bdff465652f9041eab2127d2f52eb2",
+          "subject": "fix: prerelease identifier starting with digits (#781)",
+          "disposition": "excluded",
+          "reason": "PR #781 refers to #764. No retained workflow, status or check evidence for that introducing candidate, and the regex ordering predates the module split."
+        },
+        {
+          "order": 16,
+          "fix_sha": "af761c05bd53eef83b5e20f8b09360b0e70557dc",
+          "subject": "fix(inc): fully capture prerelease identifier (#764)",
+          "disposition": "excluded",
+          "reason": "PR #754 introduced the new prerelease identifier validation. No retained successful CI on its merge or head."
+        },
+        {
+          "order": 17,
+          "fix_sha": "d588e3782864b1cab2fe9f2452b848e8c7f609d1",
+          "subject": "fix(diff): fix prerelease to stable version diff logic (#755)",
+          "disposition": "excluded",
+          "reason": "The release-diff branch traces to #566. No retained successful CI on its merge or head."
+        },
+        {
+          "order": 18,
+          "fix_sha": "8a34bdecc783407f4e1a8a1ee1f67906b84a4b78",
+          "subject": "fix: add identifier validation to `inc()` (#754)",
+          "disposition": "excluded",
+          "reason": "Adds prerelease identifier validation to historical increment behavior. No verified, green introducing PR for accepting these malformed identifiers."
+        },
+        {
+          "order": 19,
+          "fix_sha": "868d4bbe3d318c52544f38d5f9977a1103e924c2",
+          "subject": "docs: clarify comment about obsolete prefixes (#749)",
+          "disposition": "excluded",
+          "reason": "README clarification only."
+        },
+        {
+          "order": 20,
+          "fix_sha": "73a3d79c4ec32d5dd62c9d5f64e5af7fbdad9ec0",
+          "subject": "fix: optimize Range parsing and formatting (#726)",
+          "disposition": "excluded",
+          "reason": "Lazy formatting and cache optimization. The test verifies the newly introduced caching behavior."
+        },
+        {
+          "order": 21,
+          "fix_sha": "2975ece120e17660c9f1ef517de45c09ff821064",
+          "subject": "docs: fix extra backtick typo (#719)",
+          "disposition": "excluded",
+          "reason": "README punctuation."
+        },
+        {
+          "order": 22,
+          "fix_sha": "6466ba9b540252db405fdd2a289dd4651495beea",
+          "subject": "fix(lru): use map.delete() directly (#713)",
+          "disposition": "excluded",
+          "reason": "Simplifies deletion implementation; no fix-side test."
+        },
+        {
+          "order": 23,
+          "fix_sha": "c570a348ffc6612af07fe94fa46b9affa5e4eff0",
+          "subject": "fix(linting): no-unused-vars",
+          "disposition": "excluded",
+          "reason": "Lint change with no fix-side test."
+        },
+        {
+          "order": 24,
+          "fix_sha": "ad8ff11dd200dac3a05097d9a82d1977ccfa1535",
+          "subject": "fix: use internal cache implementation",
+          "disposition": "excluded",
+          "reason": "Replaces an internal cache and verifies memoization; no upstream demonstration of a specific incorrect output from an earlier merged PR."
+        },
+        {
+          "order": 25,
+          "fix_sha": "ac9b35769ab0ddfefd5a3af4a3ecaf3da2012352",
+          "subject": "fix: typo in compareBuild debug message (#682)",
+          "disposition": "excluded",
+          "reason": "Debug message text only; no fix-side test."
+        },
+        {
+          "order": 26,
+          "fix_sha": "cc6fde2d34b95cb600d126649d926901bd2a9703",
+          "subject": "fix: trim each range set before parsing",
+          "disposition": "excluded",
+          "reason": "Follow-up to the whitespace/regular-expression handling changes. No retained passing CI for the earlier #564/#571 candidates."
+        },
+        {
+          "order": 27,
+          "fix_sha": "99d8287516a1d2abf0286033e2e26eca6b69c09f",
+          "subject": "fix: correctly parse long build ids as valid (#583)",
+          "disposition": "excluded",
+          "reason": "The long-ID bound comes from the historical regular-expression hardening in #571. Outside the ordinary-functional frame."
+        },
+        {
+          "order": 28,
+          "fix_sha": "4f0f6b19a54b1ba7e1c62af2dfba61f7a4fa68d5",
+          "subject": "chore: fix arguments in whitespace test (#574)",
+          "disposition": "excluded",
+          "reason": "Whitespace test-invocation change only, no production fix."
+        },
+        {
+          "order": 29,
+          "fix_sha": "abdd93d55496d22e3c15a454a5cf13f101e48bce",
+          "subject": "fix: set max lengths in regex for numeric and build identifiers (#571)",
+          "disposition": "excluded",
+          "reason": "Regex runtime/input-size hardening outside the ordinary-functional frame."
+        },
+        {
+          "order": 30,
+          "fix_sha": "58c791f40ba8cf4be35a5ca6644353ecd6249edc",
+          "subject": "fix: diff when detecting major change from prerelease (#566)",
+          "disposition": "excluded",
+          "reason": "The earlier release-diff logic traces to changes including #533/#546. Neither retains successful CI on merge or head."
+        }
+      ],
+      "stop_reason": "Thirty-candidate cap."
+    },
+    {
+      "repo_url": "https://github.com/nodejs/undici",
+      "upstream_tip": "2bcc4b81828a45b257e870ae00fa851eda9579fd",
+      "matching_subjects": 1024,
+      "screened": [
+        {
+          "order": 1,
+          "fix_sha": "a490364ec273b618f8209e8cb511b88050bed9ca",
+          "subject": "fix(http1): fixup strictContentLength handling (#5897)",
+          "disposition": "excluded",
+          "reason": "Excluded by security scope. The upstream description identifies an HTTP message-framing risk."
+        },
+        {
+          "order": 2,
+          "fix_sha": "76ce759d6917273983292f5ba79e3b9608b3d69e",
+          "subject": "fix(client): preserve tracked response header field boundaries (#5940)",
+          "disposition": "included",
+          "reason": "Included undici-5110. The same upstream HEAD test passes on the first parent, fails on the merge, and passes on this fix. Full CI succeeded on the merged PR."
+        },
+        {
+          "order": 3,
+          "fix_sha": "7789ae1fb7d961f01402a473a8bb93206aec192b",
+          "subject": "fix(fetch): parse language tag in filename* parameters (#5908)",
+          "disposition": "excluded",
+          "reason": "The seven-byte filename* offset precedes the #4662 refactor and is present in #3768. Neither #3768 nor #4662 retains successful historical CI."
+        },
+        {
+          "order": 4,
+          "fix_sha": "e049c53ba9c8fcad49e27d67f0beb77aba0b998b",
+          "subject": "extractBody fixes 2 (#5926)",
+          "disposition": "excluded",
+          "reason": "No upstream regression test in the fix; only lib/web/fetch/body.js changed."
+        },
+        {
+          "order": 5,
+          "fix_sha": "da911f087c62952640fdacccf4e759b295ad300c",
+          "subject": "fix(pool): ensure that removed clients don't pick up requests (#5881)",
+          "disposition": "included",
+          "reason": "Included undici-5145. Synchronous removal from the tracked client list introduced premature pool close. The same assertion passes on its first parent and the fix, and fails on the introducing merge. Full CI succeeded."
+        }
+      ],
+      "stop_reason": "Reached two accepted cases."
+    }
+  ],
+  "historical_ci_search": "For traced PRs use GitHub commit status, checks (filter=all), and Actions runs by SHA on the merge and PR head. A missing historical receipt is an exclusion, even if local tests are runnable.",
+  "control_screening": {
+    "start_pr": "https://github.com/nodejs/undici/pull/5110",
+    "candidate_pr": "https://github.com/nodejs/undici/pull/5109",
+    "skipped": [],
+    "parent_sha": "94c9dea3ff87bd57f768ee5eede81c407cf03b47",
+    "landed_sha": "3a316f3e9863b23d322a907e4b7e747f9aeca927",
+    "horizon_sha": "f850c68967e3591b70f2f4f96ed6f4d58c76d10a",
+    "reason": "First parent is a production PR. Full SQLite suite passes on parent and head, including the prior Vary matching behavior. Inspected subsequent history through the inclusive cutoff for the Vary SQL update and serialized parameter. Later commits addressed SQLite count, streamed-body size, cache directives and compression. No correction or revert of persisted Vary was identified. Successful CI on the tree-identical PR head qualifies; the push workflow was cancelled."
+  },
+  "extra_inspection": "An early local walk used a date-only upper bound. The explicit UTC walk added two October 1 Undici fixes at the front. While tracing pool attribution, additional later Undici changes through the 30-candidate lookahead were inspected by title, diff or upstream CI; none displaced the first two qualifying cases. In particular, #5797 has behavioral red/green from #4826, but both main and PR test workflows failed. #5869 names #5737, whose workflows also failed. The #5867 bridge origin #4827 failed both workflows. No detector results were available during selection."
+}

@@ -32,3 +32,20 @@ For a positive, run the existing upstream behavioral test suite or an identified
 Freeze case IDs, test recipes, causal sites and expected detector rule codes before scoring. Review the exact first-parent-to-landed diff with candidate sources checked out. Authorize ordinary upstream test edits and disable size budgets for both review and the diff hook. Run bounded diff mutation with the same base command and the first two interleaved eligible sites for every case. Keep locations and outcomes, including no eligible sites, failures and timeouts. A surviving mutant measures a test gap and does not identify the historical bug.
 
 Credit a true positive only when a finding matches both a predeclared rule that describes the historical failure and its causal source location. A buggy PR with only incidental findings is a false negative. An alert on a control is a false positive for this PR-level task. A silent control is a true negative. Publish all review and hook alerts, including duplicate observations across checks. Report verification failures outside scored denominators. Publish machine-readable decisions, wall times and a zero-model-call receipt. Timing is observational. Replay outcomes and detector results must repeat with the pinned inputs.
+
+Also publish an unmapped PR-level confusion matrix: any review or hook finding raises an alarm there, regardless of location or rule. Keep defects outside the declared rule coverage in both denominators. Inspect the emitted alerts against the upstream regressions to identify any unexpected causal match for owner review. Keep the frozen rule map intact when interpreting the pilot.
+
+## Reproduce the pilot
+
+Run from the repository root with Python 3.11+, Git, Node and npm available. The recorded run used Python 3.12.13 and Node 26.12.1. Preparation needs public GitHub and package-registry access. The Python runner uses only the standard library. The separate upstream test environments use hash-locked wheels and npm integrity locks. Replay uses an isolated checkout and home for each step. Some upstream HTTP tests also need ephemeral loopback sockets.
+
+```sh
+python3 -B benchmarks/realworld/runner.py validate
+python3 -B benchmarks/realworld/runner.py prepare
+python3 -B benchmarks/realworld/runner.py verify --output replay-check.json
+python3 -B benchmarks/realworld/runner.py run --output replay-report.json
+```
+
+The default cache is in the OS temporary directory. Supply the same external `--cache` for all commands to reuse another location. Preparation reads each PR's GitHub merge record and whole test-workflow conclusion, checks its job and pins its objects. The offline commands recheck the cached evidence and Git trees. `verify` runs behavioral tests only. `run` additionally scores a pristine candidate checkout. Repeat `--case ID` to diagnose a subset. With no output path, these two commands emit the full JSON report to stdout.
+
+The observed report is in `m1-pilot-report.json`. Each row contains the phase argv, exit code, matched output, test blob IDs and transplanted content hashes where applicable, exact diff hash, detector findings, bounded mutation results and elapsed seconds. For a control, `buggy_sha` identifies the candidate PR's landed revision and `fix_sha` is null. The [schema](case.schema.json) and [screening ledgers](selection/) describe the inputs.

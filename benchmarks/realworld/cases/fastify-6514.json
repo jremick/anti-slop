@@ -1,0 +1,69 @@
+{
+  "id": "fastify-6514",
+  "kind": "buggy",
+  "repo_url": "https://github.com/fastify/fastify",
+  "license": "MIT",
+  "language": "TypeScript",
+  "failure_class": "type-contract",
+  "parent_sha": "b4db85b665ac99a809c633b7564d49c8a4c2c5c9",
+  "buggy_sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+  "fix_sha": "09b4a17a12a67407a4131d48c26a0dc309c55ecf",
+  "pr_or_issue_url": "https://github.com/fastify/fastify/pull/6514",
+  "fix_url": "https://github.com/fastify/fastify/pull/6975",
+  "ci": {
+    "sha": "c4a6e78e5d7727b0d4323be75623f7815869b5da",
+    "url": "https://github.com/fastify/fastify/actions/runs/22243103739/job/64351547152",
+    "name": "test-typescript"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "test/handler-context.test.js"
+  ],
+  "regression_test_cmd": [
+    "node",
+    "node_modules/tstyche/dist/bin.js",
+    "--tsconfig",
+    "baseline",
+    "test/types/h002.tst.ts"
+  ],
+  "test_paths": [
+    "test/types/route.tst.ts"
+  ],
+  "base_pass": "(?ms)^ok 1 - handlers receive correct `this` context.*^# pass 2$",
+  "regression_pass": "Assertions:\\s+1 passed, 1 total",
+  "regression_fail": "(?s)Type 'RouteOptions<.*?is not the same as type 'FastifyInstance<.*?Assertions:\\s+1 failed, 1 total",
+  "environment": "fastify-types",
+  "causal_sites": [
+    {
+      "path": "types/route.d.ts",
+      "start": 48,
+      "end": 48,
+      "codes": []
+    },
+    {
+      "path": "types/route.d.ts",
+      "start": 81,
+      "end": 82,
+      "codes": []
+    }
+  ],
+  "notes": "The fix names PR 6514, whose RouteShorthandHook drops the receiver type. The original runtime handler-context tests pass. The isolated upstream type assertion expects FastifyInstance and sees RouteOptions. The complete later type file asserts unrelated newer APIs. Only its unchanged imports and the complete new test are selected on every tree. The selected bytes have SHA-256 60525a63385a77ec6e50666876341025380d06db9be69af8cb9b9cedb23edbee. The same type assertion also passed on the introducing parent.",
+  "test_slices": [
+    {
+      "source": "test/types/route.tst.ts",
+      "destination": "test/types/h002.tst.ts",
+      "ranges": [
+        [
+          3,
+          4
+        ],
+        [
+          61,
+          68
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,286 @@
+{
+  "stratum": "Python B",
+  "frame_utc": [
+    "2022-01-01T00:00:00Z",
+    "2026-10-01T23:59:59Z"
+  ],
+  "ordering": "For each cutoff tip, run git log --first-parent --format=%H%x09%s --since=2022-01-01T00:00:00Z --until=2026-10-01T23:59:59Z <tip> and retain subjects matching fix|regress|revert|handle|restore|correct case-insensitively. Preserve Git order. Look up the original inducing PR across all parents.",
+  "repositories": [
+    {
+      "repo_url": "https://github.com/more-itertools/more-itertools",
+      "upstream_tip": "1ea82a711c69f590054987b5cb194157f8ce8ac4",
+      "branch": "master",
+      "stop_reason": "Thirty distinct candidate fixes screened. One qualified.",
+      "eligible_commits": [
+        {
+          "order": 1,
+          "fix_sha": "1ea82a711c69f590054987b5cb194157f8ce8ac4",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1305",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/1121",
+          "disposition": "excluded",
+          "reason": "The zero-size/nonempty test passed at the parent, failed at PR 1121, and passed at the fix. The landed revision and identical-tree PR head have no retained Actions, Checks, or legacy Status record. Full-DAG blame rules out later PR 1124, whose different tree reimported PR 1121."
+        },
+        {
+          "order": 2,
+          "fix_sha": "790bb0bb2c03e7a07282e5f16f4b1fde35b8fcf5",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1303",
+          "disposition": "excluded",
+          "reason": "Only the numeric_range docstring changed. No upstream regression test."
+        },
+        {
+          "order": 3,
+          "fix_sha": "b5e3886a37209bb880f17d82fbf4ba00ece0e41e",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1269",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/486",
+          "disposition": "excluded",
+          "reason": "PR 486 added peek and boolean lookahead. Neither its landed SHA nor its tree-identical PR head retains a successful test check or legacy status."
+        },
+        {
+          "order": 4,
+          "fix_sha": "1da45ae4b61a832ed080f08a8833784aad0a9534",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1260",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/1135",
+          "disposition": "included",
+          "reason": "The new bounded window APIs accepted float sizes. A successful test workflow on the inducing merge and twelve failing subtests in the subsequent upstream regression establish the case."
+        },
+        {
+          "order": 5,
+          "fix_sha": "8a930acd4fa0222af8209ae84806c18f260ee9a3",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1276",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/363",
+          "disposition": "excluded",
+          "reason": "The out-of-range reverse stop and reverse arithmetic already appeared in PR 363. The intermediate April PR merely handled empty ranges. No historic test check, Actions run or legacy status on the PR 363 merge or head."
+        },
+        {
+          "order": 6,
+          "fix_sha": "3ea9b009b19db0e01a83d51cee43e9935c0d657f",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1285",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/371",
+          "disposition": "excluded",
+          "reason": "The phantom-cache-key behavior became observable when PR 371 added bucket key iteration. No historic test check, Actions run or legacy status on the merge or head."
+        },
+        {
+          "order": 7,
+          "fix_sha": "b2f3aff7633057d234ec9186c18a53f4df306d08",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1279",
+          "disposition": "excluded",
+          "reason": "The eager display of the first two elements traces to PR 313. Falsy exceptions predate the later PR 951 one() cleanup. Neither candidate has retained green checks on its head or merge."
+        },
+        {
+          "order": 8,
+          "fix_sha": "4ebeea3e569388911a0bec740092f3cf996d79f3",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1278",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/545",
+          "disposition": "excluded",
+          "reason": "The original implementation in PR 545 used iter(obj) for classification before obtaining it again. No historic test check, Actions run or legacy status on the merge or head."
+        },
+        {
+          "order": 9,
+          "fix_sha": "cd47ab22e88241688ddc45f0c9e925ea3f50329d",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1270",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/642",
+          "disposition": "excluded",
+          "reason": "PR 642 introduced the count argument without positive validation under the earlier batched name. PR 646 renamed it. Both lack retained green CI on their merge and head."
+        },
+        {
+          "order": 10,
+          "fix_sha": "3e87c08ac878f4bb79349d38ac69ba75c45dc5bf",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1253",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/382",
+          "disposition": "excluded",
+          "reason": "The maxsplit-zero branch originated in PR 382. No historic test check, Actions run or legacy status on the merge or head."
+        },
+        {
+          "order": 11,
+          "fix_sha": "d92f081a089714e0aa92434c797fdd1a06da1290",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1251",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/475",
+          "disposition": "excluded",
+          "reason": "The broad catch around yield-from came with the new iterator in PR 475. Its merge and head have no historic test check, Actions run or legacy status."
+        },
+        {
+          "order": 12,
+          "fix_sha": "bc8be1013ac90fe3c1df8aae646b02605d578818",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1248",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/363",
+          "disposition": "excluded",
+          "reason": "Membership and index calculations for inexact steps predate the fix and were present in PR 363. Neither merge nor head retains CI."
+        },
+        {
+          "order": 13,
+          "fix_sha": "c2859de7ae7b791b77c33462a58f81f9a4d9d5d6",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1200",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/81",
+          "disposition": "excluded",
+          "reason": "Negative chunk sizes already lacked validation in the original sliced implementation. No historic test check, Actions run or legacy status on the PR 81 merge or head."
+        },
+        {
+          "order": 14,
+          "fix_sha": "b363d6b82c7082db647bd350560fca5e1d724a16",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1193",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/531",
+          "disposition": "excluded",
+          "reason": "Empty input failed with the original interleave_evenly implementation. No historic test check, Actions run or legacy status on the PR 531 merge or head."
+        },
+        {
+          "order": 15,
+          "fix_sha": "49c991e4e5f142c326de6b92478f58851544f7dd",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/653",
+          "disposition": "excluded",
+          "reason": "The generic-iterator bounds handling traces to iter_index in PR 653. No historic test check, Actions run or legacy status on the merge or head."
+        },
+        {
+          "order": 16,
+          "fix_sha": "c4d612fd9dc14460f0a810b45b32f30ce2b4db96",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1173",
+          "disposition": "excluded",
+          "reason": "Only a type stub changed; the fixing PR supplies no regression test."
+        },
+        {
+          "order": 17,
+          "fix_sha": "a197244f451ebfa3c065577c71989b7bcfe7cbea",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1165",
+          "disposition": "excluded",
+          "reason": "Only a type stub changed; the fixing PR supplies no regression test."
+        },
+        {
+          "order": 18,
+          "fix_sha": "0c48044a70bae53fed919526bb1229d459a3e496",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1162",
+          "disposition": "excluded",
+          "reason": "Docstring spelling only; no regression test."
+        },
+        {
+          "order": 19,
+          "fix_sha": "37bb3adb089f7f392edb96bc7bf8d3c921e26d38",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1154",
+          "disposition": "excluded",
+          "reason": "The change added runtime subscription to peekable to match typing stubs. A prior merged PR introducing the runtime mismatch under a previously supported contract was not established."
+        },
+        {
+          "order": 20,
+          "fix_sha": "1bf1273ad54d41a2d1cc4524058ef81e6fcdd7ed",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1148",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/1107",
+          "disposition": "excluded",
+          "reason": "The revert changes only type stubs and supplies no regression test."
+        },
+        {
+          "order": 21,
+          "fix_sha": "e4d2a4a2a97246a73856754b2c4866d7f41d4875",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1126",
+          "disposition": "excluded",
+          "reason": "The three changed upstream test predicates all unconditionally return True. They do not distinguish the internal marker leak before and after."
+        },
+        {
+          "order": 22,
+          "fix_sha": "3bbe636e23bdfa359d80e6851e0c37abbc860d4c",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1128",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/363",
+          "disposition": "excluded",
+          "reason": "The numeric_range slice implementation from PR 363 lacks retained test CI on both merge and head."
+        },
+        {
+          "order": 23,
+          "fix_sha": "c0ed9d187906d202b9276a0750b3c377584cb75f",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1125",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/1111",
+          "disposition": "excluded",
+          "reason": "The iterator-repeat implementation traces to PR 1111. No historic test check, Actions run or legacy status on its merge or head."
+        },
+        {
+          "order": 24,
+          "fix_sha": "89172166167a5323c19ecb45fee49f191ea49bcd",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1031",
+          "disposition": "excluded",
+          "reason": "Only the batched docstring and type stub changed; no regression test."
+        },
+        {
+          "order": 25,
+          "fix_sha": "7de169f7ad39eb1f95f8358225476e6f1a59d3d7",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/1028",
+          "introducing_pr": "https://github.com/more-itertools/more-itertools/pull/454",
+          "disposition": "excluded",
+          "reason": "Handling reversed() traces to PR 454. No historic test check, Actions run or legacy status on the merge or head."
+        },
+        {
+          "order": 26,
+          "fix_sha": "f7476246b401b6d13bc9a0a4b3ea98ad78aae1ac",
+          "disposition": "excluded",
+          "reason": "Operator import cleanup without an upstream regression test."
+        },
+        {
+          "order": 27,
+          "fix_sha": "2b42a8d95d32466916eecaf18b25916d8a711abb",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/992",
+          "disposition": "excluded",
+          "reason": "Version-history documentation only."
+        },
+        {
+          "order": 28,
+          "fix_sha": "4f4217c164eb99df5c09a3882b8c7222d7c74d6c",
+          "disposition": "excluded",
+          "reason": "Single production change without an upstream regression test."
+        },
+        {
+          "order": 29,
+          "fix_sha": "3103ee7447cbd0a492e6519a8eab753e67bf48da",
+          "fix_pr": "https://github.com/more-itertools/more-itertools/pull/886",
+          "disposition": "excluded",
+          "reason": "Documentation only."
+        },
+        {
+          "order": 30,
+          "fix_sha": "4bd0bd876273a8ff2171352c937b91a8c053d00b",
+          "disposition": "excluded",
+          "reason": "The final change is a direct commit with no associated fixing pull request in the commits-to-pulls API. Its parent already contains partial incomparable-item handling; unique attribution and a fixing PR pair were not verified."
+        }
+      ]
+    },
+    {
+      "repo_url": "https://github.com/pypa/packaging",
+      "upstream_tip": "2602dd07d8bd5d6c54a3ce0e212f52eb2e127f3e",
+      "branch": "main",
+      "stop_reason": "The third candidate filled the remaining buggy-case slot.",
+      "eligible_commits": [
+        {
+          "order": 1,
+          "fix_sha": "2602dd07d8bd5d6c54a3ce0e212f52eb2e127f3e",
+          "fix_pr": "https://github.com/pypa/packaging/pull/1379",
+          "disposition": "excluded",
+          "reason": "Excluded under the security-case rule: the fix addresses cross-line requirement injection through URL tokens."
+        },
+        {
+          "order": 2,
+          "fix_sha": "7b898d9f0b343ca06993157fc328d7caad51d5c2",
+          "fix_pr": "https://github.com/pypa/packaging/pull/1423",
+          "disposition": "excluded",
+          "reason": "CI cache maintenance only."
+        },
+        {
+          "order": 3,
+          "fix_sha": "55cbf1b9426f44455fa1a9e0836f1fc082cc8452",
+          "fix_pr": "https://github.com/pypa/packaging/pull/1392",
+          "introducing_pr": "https://github.com/pypa/packaging/pull/1267",
+          "disposition": "included",
+          "reason": "The original bound classes permit distinct unequal infinity spellings that both sort above the other. The complete fix-side regression class demonstrates failures at the exact introducing commit and passes at the fix, with retained successful CI."
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "start_pr": "https://github.com/more-itertools/more-itertools/pull/1135",
+      "skipped": [
+        {
+          "sha": "9210d54527ddfa63ebe75cd5b5daa0201902c674",
+          "reason": "PR 1132 changed embedded documentation only."
+        }
+      ],
+      "selected_pr": "https://github.com/more-itertools/more-itertools/pull/1133",
+      "landed_sha": "00a00cb79c9f7edcc5e934fe3180db3b69f5231f",
+      "until_sha": "1ea82a711c69f590054987b5cb194157f8ce8ac4",
+      "follow_up_screen": "Mar 23 through Oct 1, 2026 UTC. Git function history (-L :partition:more_itertools/recipes.py at the cutoff) ends at the selected PR. No later changes to the function were present. Within the observation period, GitHub searches for partition in issue or PR titles, and 1133 in titles or bodies, returned no hits. The preexisting PartitionTests exercised behavior in the full 867-test discovery run on both sides."
+    }
+  ]
+}

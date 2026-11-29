@@ -1,0 +1,33 @@
+{
+  "id": "fastify-6860-control",
+  "kind": "control",
+  "repo_url": "https://github.com/fastify/fastify",
+  "license": "MIT",
+  "language": "JavaScript",
+  "failure_class": "control",
+  "parent_sha": "ed664c344f4d7e0171f252d5e886db6d7d241770",
+  "buggy_sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+  "fix_sha": null,
+  "pr_or_issue_url": "https://github.com/fastify/fastify/pull/6860",
+  "fix_url": null,
+  "ci": {
+    "sha": "e4ffc205328db294d550c5855d2573b33f5e9d62",
+    "url": "https://github.com/fastify/fastify/actions/runs/31587910550/job/94086705152",
+    "name": "test-unit (26, ubuntu-latest)"
+  },
+  "base_test_cmd": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^reply.removeHeader",
+    "test/internals/reply.test.js"
+  ],
+  "regression_test_cmd": null,
+  "test_paths": [],
+  "base_pass": "(?ms)^ok 1 - reply\\.removeHeader can remove the value.*^# pass (?:1|4)$",
+  "regression_pass": null,
+  "regression_fail": null,
+  "environment": "fastify-v6",
+  "causal_sites": [],
+  "notes": "The first eligible production PR before 6932 updates Reply.removeHeader. The upstream header-removal tests listen on ephemeral loopback port 0. The parent runs one test and the PR runs four. The observation window ends at c38830f1c658e11d0599ad15cf226f4f7ace7091. No later corrective change to its raw removal was identified."
+}
