@@ -409,6 +409,245 @@ class RunDiffGateHookTests(unittest.TestCase):
         self.assertEqual(self._run_hook().returncode, 0)
         self.assertFalse((self.repo / ".anti-slop/telemetry.jsonl").exists())
 
+    def test_session_stop_handles_remote_fast_forward_and_merges_without_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            remote = base / "origin.git"
+            _git(base, "init", "--bare", "-q", str(remote))
+
+            peer = base / "peer"
+            _git(base, "clone", "-q", str(self.repo), str(peer))
+            _git(peer, "config", "user.name", "Peer")
+            _git(peer, "config", "user.email", "peer@example.com")
+            _git(peer, "remote", "set-url", "origin", str(remote))
+            default_branch = _git(peer, "branch", "--show-current").stdout.strip()
+            _git(peer, "push", "-q", "-u", "origin", default_branch)
+
+            work = base / "work"
+            _git(base, "clone", "-q", str(remote), str(work))
+            _git(work, "config", "user.name", "Work")
+            _git(work, "config", "user.email", "work@example.com")
+
+            def run_work(*args: str, payload: dict) -> subprocess.CompletedProcess[str]:
+                env = os.environ.copy()
+                env.pop("ANTI_SLOP_ALLOW_TEST_EDIT", None)
+                env.pop("ANTI_SLOP_BENCHMARK_SUBJECT", None)
+                return subprocess.run(
+                    [sys.executable, "-B", str(HOOK_SCRIPT), *args],
+                    input=json.dumps(payload),
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    cwd=work,
+                    check=False,
+                )
+
+            # 1. Remote fast-forward on main does not blame an idle coordinator session.
+            coord_payload = {"session_id": "coord-ff", "cwd": str(work), "hook_event_name": "SessionStart"}
+            self.assertEqual(run_work("--harness", "claude", "--session-start", payload=coord_payload).returncode, 0)
+            (peer / "tests" / "test_upstream.py").write_text("def test_up():\n    assert True\n", encoding="utf-8")
+            _git(peer, "add", "tests/test_upstream.py")
+            _git(peer, "commit", "-qm", "upstream test")
+            _git(peer, "push", "-q", "origin", default_branch)
+            _git(work, "pull", "--ff-only", "-q", "origin", default_branch)
+
+            stop_ff = run_work(
+                "--harness", "claude", "--no-budget", "--require-session",
+                payload={"session_id": "coord-ff", "cwd": str(work), "hook_event_name": "Stop"},
+            )
+            self.assertEqual(stop_ff.returncode, 0, msg=stop_ff.stderr)
+
+            # 2. Feature branch merging origin/main ignores upstream test commits, catches local slop,
+            # passes once local slop is fixed, catches evil merges, and blocks local unpushed side-branch merges.
+            _git(work, "checkout", "-qb", "feat")
+            feat_start = {"session_id": "feat-1", "cwd": str(work), "hook_event_name": "SessionStart"}
+            self.assertEqual(run_work("--harness", "claude", "--session-start", payload=feat_start).returncode, 0)
+
+            (peer / "tests" / "test_upstream2.py").write_text("def test_up2():\n    assert True\n", encoding="utf-8")
+            (peer / "src" / "upstream_file.py").write_text("UP = 1\n", encoding="utf-8")
+            _git(peer, "add", ".")
+            _git(peer, "commit", "-qm", "upstream 2")
+            _git(peer, "push", "-q", "origin", default_branch)
+            _git(work, "fetch", "-q", "origin")
+
+            (work / "src" / "app.py").write_text("def add(a: int, b: int) -> int:\n    breakpoint()\n    return a + b\n", encoding="utf-8")
+            _git(work, "commit", "-qam", "local commit with slop")
+            _git(work, "merge", "-q", "--no-edit", f"origin/{default_branch}")
+
+            feat_stop = {"session_id": "feat-1", "cwd": str(work), "hook_event_name": "Stop"}
+            blocked_local = run_work("--harness", "claude", "--no-budget", "--require-session", payload=feat_stop)
+            self.assertEqual(blocked_local.returncode, 2, msg=blocked_local.stderr)
+            self.assertIn("DIFF-DEBUG-LEFTOVER", blocked_local.stderr)
+            self.assertNotIn("test_upstream2.py", blocked_local.stderr)
+
+            # Fix the local slop -> clean pass despite merged upstream test file.
+            (work / "src" / "app.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+            _git(work, "commit", "-qam", "remove breakpoint")
+            passed_clean = run_work("--harness", "claude", "--no-budget", "--require-session", payload=feat_stop)
+            self.assertEqual(passed_clean.returncode, 0, msg=passed_clean.stderr)
+
+            # Evil merge tampering with an upstream file during merge must still block.
+            (peer / "src" / "upstream_file.py").write_text("UP = 2\n", encoding="utf-8")
+            _git(peer, "commit", "-qam", "upstream 3")
+            _git(peer, "push", "-q", "origin", default_branch)
+            _git(work, "fetch", "-q", "origin")
+            _git(work, "merge", "-q", "--no-commit", f"origin/{default_branch}")
+            (work / "src" / "upstream_file.py").write_text("UP = 2\nbreakpoint()\n", encoding="utf-8")
+            _git(work, "add", "src/upstream_file.py")
+            _git(work, "commit", "-qm", "evil merge")
+            blocked_evil = run_work("--harness", "claude", "--no-budget", "--require-session", payload=feat_stop)
+            self.assertEqual(blocked_evil.returncode, 2, msg=blocked_evil.stderr)
+            self.assertIn("DIFF-DEBUG-LEFTOVER", blocked_evil.stderr)
+
+            # Local unpushed side branch merge cannot bypass the gate.
+            _git(work, "reset", "--hard", "-q", "HEAD~1")
+            _git(work, "checkout", "-qb", "side-bypass")
+            (work / "src" / "side.py").write_text("breakpoint()\n", encoding="utf-8")
+            _git(work, "add", "src/side.py")
+            _git(work, "commit", "-qm", "local side slop")
+            _git(work, "checkout", "-q", "feat")
+            _git(work, "merge", "-q", "--no-ff", "--no-edit", "side-bypass")
+            blocked_side = run_work("--harness", "claude", "--no-budget", "--require-session", payload=feat_stop)
+            self.assertEqual(blocked_side.returncode, 2, msg=blocked_side.stderr)
+            self.assertIn("DIFF-DEBUG-LEFTOVER", blocked_side.stderr)
+
+    def test_missing_session_baseline_honors_stop_anti_loop_and_cancel_guards(self) -> None:
+        # First normal Stop without SessionStart still blocks.
+        first_agy = self._run_hook(
+            "--harness", "antigravity", "--no-budget", "--require-session",
+            stdin_text=json.dumps({
+                "hookEventName": "Stop",
+                "conversationId": "pre-existing-session",
+                "cwd": str(self.repo),
+                "terminationReason": "NO_TOOL_CALL",
+                "continuationActive": False,
+            }),
+            include_repo_root=False,
+        )
+        self.assertEqual(first_agy.returncode, 0, msg=first_agy.stderr)
+        self.assertEqual(json.loads(first_agy.stdout)["decision"], "continue")
+
+        # Repeat Stop (continuationActive=True) and non-normal termination (USER_CANCELED) allow stop.
+        for extra in (
+            {"terminationReason": "NO_TOOL_CALL", "continuationActive": True},
+            {"terminationReason": "USER_CANCELED", "continuationActive": False},
+        ):
+            with self.subTest(extra=extra):
+                proc = self._run_hook(
+                    "--harness", "antigravity", "--no-budget", "--require-session",
+                    stdin_text=json.dumps({
+                        "hookEventName": "Stop",
+                        "conversationId": "pre-existing-session",
+                        "cwd": str(self.repo),
+                        **extra,
+                    }),
+                    include_repo_root=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertEqual(json.loads(proc.stdout), {"decision": "allow"})
+
+        # Claude/Codex stop_hook_active=True also escapes loop when baseline is missing...
+        repeat_codex = self._run_hook(
+            "--harness", "codex", "--no-budget", "--require-session",
+            stdin_text=json.dumps({
+                "hook_event_name": "Stop",
+                "session_id": "pre-existing-codex",
+                "cwd": str(self.repo),
+                "stop_hook_active": True,
+            }),
+            include_repo_root=False,
+        )
+        self.assertEqual(repeat_codex.returncode, 0, msg=repeat_codex.stderr)
+        self.assertEqual(json.loads(repeat_codex.stdout), {})
+
+        # ...unless a tracked policy file was deleted, which still fails closed.
+        cfg = self.repo / ".anti-slop/protected-paths.json"
+        cfg.parent.mkdir(exist_ok=True)
+        cfg.write_text('{"protected_paths":["SPEC.md"]}', encoding="utf-8")
+        _git(self.repo, "add", ".anti-slop/protected-paths.json")
+        _git(self.repo, "commit", "-qm", "add policy")
+        cfg.unlink()
+        tampered = self._run_hook(
+            "--harness", "antigravity", "--no-budget", "--require-session",
+            stdin_text=json.dumps({
+                "hookEventName": "Stop",
+                "conversationId": "pre-existing-session",
+                "cwd": str(self.repo),
+                "terminationReason": "NO_TOOL_CALL",
+                "continuationActive": True,
+            }),
+            include_repo_root=False,
+        )
+        self.assertEqual(tampered.returncode, 0, msg=tampered.stderr)
+        self.assertEqual(json.loads(tampered.stdout)["decision"], "continue")
+        self.assertIn("protected-paths.json", json.loads(tampered.stdout)["reason"])
+
+    def test_pretooluse_enforces_sibling_git_worktree_policy_and_relative_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as wt_parent:
+            wt = Path(wt_parent) / "feature-wt"
+            _git(self.repo, "worktree", "add", "-q", "-b", "feature-wt", str(wt))
+            self.addCleanup(lambda: subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt)],
+                cwd=self.repo, capture_output=True, check=False,
+            ))
+            (wt / ".anti-slop").mkdir()
+            (wt / ".anti-slop/protected-paths.json").write_text(
+                json.dumps({"protected_paths": ["tools/ci/one-run.sh"]}),
+                encoding="utf-8",
+            )
+            (wt / "tools/ci").mkdir(parents=True)
+            (wt / "tools/ci/one-run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+            # Editing a protected path inside the sibling worktree from main-repo cwd must block.
+            prot_payload = json.dumps({
+                "hookEventName": "PreToolUse",
+                "cwd": str(self.repo),
+                "toolCall": {
+                    "id": "toolu_wt1",
+                    "name": "edit_file",
+                    "args": {"Path": str(wt / "tools/ci/one-run.sh")},
+                },
+            })
+            proc_prot = self._run_hook(
+                "--harness", "antigravity", "--stdin-tool-json", "--allow-test-edit",
+                stdin_text=prot_payload,
+                include_repo_root=False,
+            )
+            self.assertEqual(proc_prot.returncode, 0, msg=proc_prot.stderr)
+            out_prot = json.loads(proc_prot.stdout)
+            self.assertEqual(out_prot["decision"], "deny")
+            self.assertIn("DIFF-PROTECTED-PATH", out_prot["reason"])
+            self.assertIn("tools/ci/one-run.sh", out_prot["reason"])
+            self.assertNotIn(str(wt), out_prot["reason"])
+
+            # Editing a test file inside the sibling worktree reports a clean relative path.
+            test_payload = json.dumps({
+                "hookEventName": "PreToolUse",
+                "cwd": str(self.repo),
+                "toolCall": {
+                    "id": "toolu_wt2",
+                    "name": "edit_file",
+                    "args": {"Path": str(wt / "tests/test_app.py")},
+                },
+            })
+            proc_test = self._run_hook(
+                "--harness", "antigravity", "--stdin-tool-json",
+                stdin_text=test_payload,
+                include_repo_root=False,
+            )
+            out_test = json.loads(proc_test.stdout)
+            self.assertEqual(out_test["decision"], "deny")
+            self.assertIn("tests/test_app.py", out_test["reason"])
+            self.assertNotIn(str(wt), out_test["reason"])
+
+            # With --allow-test-edit, test edits in sibling worktree pass cleanly.
+            proc_allow = self._run_hook(
+                "--harness", "antigravity", "--stdin-tool-json", "--allow-test-edit",
+                stdin_text=test_payload,
+                include_repo_root=False,
+            )
+            self.assertEqual(json.loads(proc_allow.stdout), {"decision": "allow"})
+
     def test_stop_diff_mode_works_on_unborn_repo_without_head(self) -> None:
         with tempfile.TemporaryDirectory() as unborn_tmp:
             unborn = Path(unborn_tmp)

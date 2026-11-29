@@ -117,13 +117,95 @@ def head_or_empty_tree(root: Path) -> str:
     return git_output(root, "hash-object", "-t", "tree", "--stdin", input_bytes=b"").decode().strip()
 
 
+def _has_remote_refs(root: Path) -> bool:
+    proc = subprocess.run(
+        ["git", "for-each-ref", "--count=1", "--format=%(objectname)", "refs/remotes"],
+        cwd=root,
+        capture_output=True,
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _is_in_remote_history(root: Path, commit: str) -> bool:
+    proc = subprocess.run(
+        ["git", "for-each-ref", "--count=1", f"--contains={commit}", "--format=%(objectname)", "refs/remotes"],
+        cwd=root,
+        capture_output=True,
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _advance_remote_prefix(root: Path, baseline: str, entries: list[list[str]]) -> tuple[str, int]:
+    """Skip leading first-parent commits already reachable from refs/remotes/*."""
+    effective = baseline
+    idx = 0
+    while idx < len(entries) and _is_in_remote_history(root, entries[idx][0]):
+        effective = entries[idx][0]
+        idx += 1
+    return effective, idx
+
+
+def _fold_remote_merge_parent(root: Path, effective: str, first_parent: str, merged_parent: str) -> str | None:
+    """Fold one remote-tracked merge parent into effective via git merge-tree --write-tree."""
+    if not _is_in_remote_history(root, merged_parent):
+        return effective
+    mb_proc = subprocess.run(["git", "merge-base", first_parent, merged_parent], cwd=root, capture_output=True)
+    mb = mb_proc.stdout.decode().strip() if mb_proc.returncode == 0 else ""
+    if not mb:
+        return effective
+    mt_proc = subprocess.run(
+        ["git", "merge-tree", "--write-tree", f"--merge-base={mb}", effective, merged_parent],
+        cwd=root,
+        capture_output=True,
+    )
+    if mt_proc.returncode not in (0, 1):
+        return None
+    lines = mt_proc.stdout.decode(errors="replace").splitlines()
+    if not lines or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", lines[0].strip()):
+        return None
+    return lines[0].strip()
+
+
+def _effective_session_base(root: Path, baseline: str) -> str:
+    """Advance session diff base past remote-tracked fast-forwards and merges.
+
+    Keeps local commits and non-remote side-branch merges inside the diff, and
+    catches tampered ("evil") merge commits by comparing against Git's own
+    mechanical merge-tree result.
+    """
+    head_proc = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=root, capture_output=True)
+    head = head_proc.stdout.decode().strip() if head_proc.returncode == 0 else ""
+    if not head or head == baseline:
+        return baseline
+    anc = subprocess.run(["git", "merge-base", "--is-ancestor", "--", baseline, head], cwd=root, capture_output=True)
+    if anc.returncode != 0 or not _has_remote_refs(root):
+        return baseline
+    rev_proc = subprocess.run(
+        ["git", "rev-list", "--first-parent", "--reverse", "--parents", f"{baseline}..{head}"],
+        cwd=root,
+        capture_output=True,
+    )
+    entries = [line.split() for line in rev_proc.stdout.decode().splitlines() if line.strip()] if rev_proc.returncode == 0 else []
+    if not entries:
+        return baseline
+
+    effective, idx = _advance_remote_prefix(root, baseline, entries)
+    for fields in entries[idx:]:
+        for merged_parent in fields[2:]:
+            folded = _fold_remote_merge_parent(root, effective, fields[1], merged_parent)
+            if folded is None:
+                return baseline
+            effective = folded
+    return effective
+
+
 def working_tree_diff(
     repo_root: Path, *, staged_only: bool = False, baseline: str | None = None, include_untracked: bool = True,
 ) -> str:
     """Compare the working tree to a revision, including nonignored untracked files by default."""
     if staged_only:
         return readable_patch(repo_root, git_output(repo_root, "diff", "--cached", *PATCH_OPTIONS, "--"))
-    base = baseline or head_or_empty_tree(repo_root)
+    base = _effective_session_base(repo_root, baseline) if baseline else head_or_empty_tree(repo_root)
     chunks = [git_output(repo_root, "diff", *PATCH_OPTIONS, "--end-of-options", base, "--")]
     if not include_untracked:
         return readable_patch(repo_root, chunks[0])

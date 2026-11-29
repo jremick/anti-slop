@@ -461,6 +461,34 @@ def extract_tool_edit_paths(payload: Dict[str, Any]) -> List[str]:
     return unique
 
 
+def _find_existing_parent_dir(path: Path) -> Optional[Path]:
+    for candidate in (path.parent, *path.parent.parents):
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            return None
+    return None
+
+
+def _resolve_target_worktrees(raw: str, resolved_repo_root: Path, cwd: Path) -> List[Path]:
+    """Return distinct git worktree roots containing the lexical or resolved edit target."""
+    cleaned = raw.strip().replace("\\", "/")
+    if cleaned in ("", "/dev/null"):
+        return []
+    candidate = cwd / cleaned
+    lexical = Path(os.path.abspath(candidate))
+    roots: List[Path] = []
+    for probe in (lexical, candidate.parent.resolve() / candidate.name):
+        existing_dir = _find_existing_parent_dir(probe)
+        if existing_dir is None:
+            continue
+        top = _resolve_git_toplevel(existing_dir)
+        if top is not None and top != resolved_repo_root and top not in roots:
+            roots.append(top)
+    return roots
+
+
 def _run_pretooluse_detailed(
     raw_json: str,
     *,
@@ -487,13 +515,24 @@ def _run_pretooluse_detailed(
     file_exts = _extract_file_exts_from_paths(edit_paths)
 
     dc = _import_diff_check()
-    protected_compiled: List[Tuple[str, re.Pattern[str]]] = []
-    try:
-        protected_globs, _ = dc.validate_worktree_policy(
-            repo_root, learned_rules=learned_rules, baseline=baseline, protect_paths=protect_paths,
+    resolved_repo_root = repo_root.resolve()
+    protected_by_root: Dict[Path, List[Tuple[str, re.Pattern[str]]]] = {}
+
+    def _get_protected_for_root(target_root: Path, *, root_baseline: Optional[str]) -> List[Tuple[str, re.Pattern[str]]]:
+        if target_root in protected_by_root:
+            return protected_by_root[target_root]
+        globs, _ = dc.validate_worktree_policy(
+            target_root,
+            learned_rules=learned_rules,
+            baseline=root_baseline,
+            protect_paths=protect_paths,
         )
-        if not allow_protected_edit:
-            protected_compiled = dc._compile_protected_patterns(protected_globs)
+        compiled = [] if allow_protected_edit else dc._compile_protected_patterns(globs)
+        protected_by_root[target_root] = compiled
+        return compiled
+
+    try:
+        primary_protected = _get_protected_for_root(resolved_repo_root, root_baseline=baseline)
     except (ValueError, OSError) as exc:
         return 2, f"[anti-slop hook] Policy error: {exc}", empty_meta
 
@@ -501,17 +540,45 @@ def _run_pretooluse_detailed(
     blocked_tests: List[str] = []
     payload_cwd = payload.get("cwd")
     cwd = Path(payload_cwd) if isinstance(payload_cwd, str) and Path(payload_cwd).is_absolute() else repo_root
+
     try:
-        paths = {path for raw in edit_paths for path in _candidate_paths(raw, repo_root.resolve(), cwd)}
+        for raw in edit_paths:
+            sibling_roots = _resolve_target_worktrees(raw, resolved_repo_root, cwd)
+            if sibling_roots:
+                # Check each sibling git worktree containing the target (for clean relative paths
+                # and worktree-local protected-paths.json), plus lexical paths inside repo_root
+                # so symlink aliases rooted in repo_root cannot escape protection.
+                for sib_root in sibling_roots:
+                    try:
+                        sib_protected = _get_protected_for_root(sib_root, root_baseline=None)
+                    except (ValueError, OSError) as exc:
+                        return 2, f"[anti-slop hook] Policy error: {exc}", empty_meta
+                    for norm in sorted(_candidate_paths(raw, sib_root, cwd)):
+                        if sib_protected:
+                            matched_glob = dc.match_protected_path("./" + norm, sib_protected)
+                            if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
+                                blocked_protected.append((norm, matched_glob))
+                        if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
+                            blocked_tests.append(norm)
+                for norm in sorted(_candidate_paths(raw, resolved_repo_root, cwd)):
+                    if norm.startswith("/"):
+                        continue
+                    if primary_protected:
+                        matched_glob = dc.match_protected_path("./" + norm, primary_protected)
+                        if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
+                            blocked_protected.append((norm, matched_glob))
+                    if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
+                        blocked_tests.append(norm)
+            else:
+                for norm in sorted(_candidate_paths(raw, resolved_repo_root, cwd)):
+                    if primary_protected:
+                        matched_glob = dc.match_protected_path("./" + norm, primary_protected)
+                        if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
+                            blocked_protected.append((norm, matched_glob))
+                    if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
+                        blocked_tests.append(norm)
     except (OSError, RuntimeError, ValueError) as exc:
         return 2, f"[anti-slop hook] Unable to resolve edit path: {exc}", empty_meta
-    for norm in sorted(paths):
-        if protected_compiled:
-            matched_glob = dc.match_protected_path("./" + norm, protected_compiled)
-            if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
-                blocked_protected.append((norm, matched_glob))
-        if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
-            blocked_tests.append(norm)
 
     if blocked_protected or blocked_tests:
         messages: List[str] = []
@@ -559,6 +626,10 @@ def run_pretooluse_check(
 SESSION_POLICIES = (".anti-slop/protected-paths.json", ".anti-slop/learned/rules.json")
 
 
+class _MissingSessionBaselineError(ValueError):
+    """Raised when no SessionStart baseline file exists yet for the session."""
+
+
 def _session_baseline(root: Path, harness: str, session_id: str, *, start: bool) -> str:
     from gates.git_diff import git_output, head_or_empty_tree
 
@@ -581,7 +652,9 @@ def _session_baseline(root: Path, harness: str, session_id: str, *, start: bool)
             except FileExistsError:
                 pass
     if not path.is_file():
-        raise ValueError("Session baseline unavailable. Install the SessionStart hook and start a fresh session.")
+        raise _MissingSessionBaselineError(
+            "Session baseline unavailable. Install the SessionStart hook and start a fresh session."
+        )
     state = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(state, dict) or not isinstance(state.get("base"), str) or not re.fullmatch(
         r"(?:[0-9a-f]{40}|[0-9a-f]{64})", state["base"]
@@ -1348,12 +1421,16 @@ def _run(argv: Optional[Sequence[str]]) -> int:
     effective_root = _resolve_git_toplevel(target_dir)
     payload = stdin_payload or {}
     session_id = payload.get("session_id") or payload.get("conversationId")
+    allow_stop_immediately = mode == "stop" and _should_allow_stop_immediately(stdin_payload)
     baseline = None
     if effective_root is not None and (args.require_session or args.session_start or session_id):
         try:
             if not isinstance(session_id, str) or not session_id.strip():
-                raise ValueError("Session baseline requires a harness session ID")
+                raise _MissingSessionBaselineError("Session baseline requires a harness session ID")
             baseline = _session_baseline(effective_root, harness, session_id, start=args.session_start)
+        except _MissingSessionBaselineError as exc:
+            if not allow_stop_immediately:
+                return _emit_result(harness=harness, mode=mode, code=2, message=f"[anti-slop hook] {exc}")
         except (OSError, ValueError) as exc:
             return _emit_result(harness=harness, mode=mode, code=2, message=f"[anti-slop hook] {exc}")
     if args.session_start:
@@ -1361,7 +1438,7 @@ def _run(argv: Optional[Sequence[str]]) -> int:
             print("{}")
         return 0
 
-    if mode == "stop" and _should_allow_stop_immediately(stdin_payload):
+    if allow_stop_immediately:
         if effective_root is not None:
             try:
                 _import_diff_check().validate_worktree_policy(
