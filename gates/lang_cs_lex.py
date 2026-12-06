@@ -322,8 +322,8 @@ def _find_attr_list_end(code_joined: str, open_pos: int) -> Optional[int]:
 
 def iter_cs_attributes(
     code_only: Sequence[str], comment_stripped: Sequence[str]
-) -> List[Tuple[int, int, str, str]]:
-    """Return [(start_ln, end_ln, attr_code, attr_raw)] for C# `[...]` attribute entries."""
+) -> List[Tuple[int, int, str, str, int, int, int]]:
+    """Return [(start_ln, end_ln, attr_code, attr_raw, list_s, list_e, list_e_col)] for C# `[...]` attributes."""
     code_joined = "\n".join(code_only)
     raw_joined = "\n".join(comment_stripped)
     if len(code_only) != len(comment_stripped):
@@ -332,7 +332,7 @@ def iter_cs_attributes(
     for ln in comment_stripped:
         line_starts_raw.append(line_starts_raw[-1] + len(ln) + 1)
 
-    attrs: List[Tuple[int, int, str, str]] = []
+    attrs: List[Tuple[int, int, str, str, int, int, int]] = []
     i = 0
     n = len(code_joined)
     prev_non_ws = ""
@@ -345,6 +345,7 @@ def iter_cs_attributes(
             inner_code = code_joined[i + 1 : end_pos]
             list_s = code_joined.count("\n", 0, i) + 1
             list_e = code_joined.count("\n", 0, end_pos) + 1
+            list_e_col = end_pos - code_joined.rfind("\n", 0, end_pos) - 1
             raw_list = raw_joined[line_starts_raw[list_s - 1] : line_starts_raw[list_e] - 1]
             for seg_s, seg_e in _split_top_level_commas(inner_code):
                 piece = inner_code[seg_s:seg_e].strip()
@@ -355,7 +356,7 @@ def iter_cs_attributes(
                 s_ln = code_joined.count("\n", 0, abs_s) + 1
                 e_ln = code_joined.count("\n", 0, max(abs_s, abs_e - 1)) + 1
                 raw_piece = raw_joined[line_starts_raw[s_ln - 1] : line_starts_raw[e_ln] - 1]
-                attrs.append((s_ln, e_ln, piece, raw_piece if s_ln == e_ln else raw_list))
+                attrs.append((s_ln, e_ln, piece, raw_piece if s_ln == e_ln else raw_list, list_s, list_e, list_e_col))
             prev_non_ws = "]"
             i = end_pos + 1
             continue

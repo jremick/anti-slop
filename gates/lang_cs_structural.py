@@ -230,6 +230,11 @@ def _scan_attrs_downward(code_only: Sequence[str], bot_idx: int) -> Tuple[int, s
         stripped = code_only[bot_idx].strip()
         if bracket_depth > 0:
             bracket_depth += stripped.count("[") - stripped.count("]")
+            if bracket_depth <= 0:
+                rbr = code_only[bot_idx].rfind("]")
+                extra, tail = _split_leading_attrs(code_only[bot_idx][rbr + 1 :])
+                if tail:
+                    return bot_idx, code_only[bot_idx][: rbr + 1] + extra
             bot_idx += 1
         elif not stripped:
             bot_idx += 1
@@ -244,21 +249,16 @@ def _scan_attrs_downward(code_only: Sequence[str], bot_idx: int) -> Tuple[int, s
     return bot_idx, ""
 
 
-def _skip_attr_block_bounds(code_only: Sequence[str], start_ln: int, end_ln: int) -> Tuple[int, int, str]:
+def _skip_attr_block_bounds(
+    code_only: Sequence[str], list_s: int, list_e: int, list_e_col: int
+) -> Tuple[int, int, str]:
     """Return `(top_idx, sig_idx, sig_attrs)` covering all contiguous `[...]` attributes on the method."""
-    top_idx = _scan_attrs_upward(code_only, start_ln - 1)
-    close_idx = end_ln - 1
-    if start_ln == end_ln:
-        attrs, tail = _split_leading_attrs(code_only[close_idx])
-        if tail:
-            return top_idx, close_idx, attrs
-    else:
-        rbr = code_only[close_idx].find("]")
-        if rbr != -1:
-            extra, tail = _split_leading_attrs(code_only[close_idx][rbr + 1 :])
-            if tail:
-                return top_idx, close_idx, code_only[close_idx][: rbr + 1] + extra
-    sig_idx, sig_attrs = _scan_attrs_downward(code_only, end_ln)
+    top_idx = _scan_attrs_upward(code_only, list_s - 1)
+    close_idx = list_e - 1
+    extra, tail = _split_leading_attrs(code_only[close_idx][list_e_col + 1 :])
+    if tail:
+        return top_idx, close_idx, code_only[close_idx][: list_e_col + 1] + extra
+    sig_idx, sig_attrs = _scan_attrs_downward(code_only, list_e)
     return top_idx, sig_idx, sig_attrs
 
 
@@ -270,10 +270,10 @@ def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
     n = len(code_only)
     findings: List[Tuple[int, int, str]] = []
     seen_sigs: Set[int] = set()
-    for s_ln, e_ln, attr_code, _ in _cs.iter_cs_attributes(code_only, comment_stripped):
+    for _, _, attr_code, _, list_s, list_e, list_e_col in _cs.iter_cs_attributes(code_only, comment_stripped):
         if not CS_TEST_ATTR_NAME_RE.match(attr_code):
             continue
-        top_idx, sig_idx, sig_attrs = _skip_attr_block_bounds(code_only, s_ln, e_ln)
+        top_idx, sig_idx, sig_attrs = _skip_attr_block_bounds(code_only, list_s, list_e, list_e_col)
         sig_tail = code_only[sig_idx][len(sig_attrs) :] if sig_idx < n else ""
         if sig_idx >= n or sig_idx in seen_sigs or "(" not in sig_tail:
             continue

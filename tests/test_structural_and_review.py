@@ -1257,12 +1257,17 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
             "        var x = Parse(null);\n        Use(x);\n    });\n"
             "    [Fact] public void ExprLambdaNoAssert() => RunAction(() => { var x = 1; });\n"
             "    [Fact] public void BlockWithLambdaTaut() { Action a = () => { var x = 1; }; Assert.True(true); }\n"
+            "    [\n        Fact\n    ]\n    public void MultilineBracketListTaut() { Assert.True(true); }\n"
+            "    [\n        Theory,\n        InlineData(new[] { 1 })\n    ] public void MultilineBracketListSameLineNoAssert(int[] a) { var x = a[0]; }\n"
             "}\n"
         )
         tt = structural.check_test_theater_in_source("MyApp.Tests/HardenedTests.cs", cs_tests)
         self.assertEqual(
             [f["meta"]["kind"] for f in tt],
-            ["over_mocked", "assertion_free", "tautological", "assertion_free", "assertion_free", "assertion_free", "tautological"],
+            [
+                "over_mocked", "assertion_free", "tautological", "assertion_free",
+                "assertion_free", "assertion_free", "tautological", "tautological", "assertion_free",
+            ],
         )
 
         # 2. C# & SQL silent-fallback comment/same-line FP protections + dialect-accurate wording.

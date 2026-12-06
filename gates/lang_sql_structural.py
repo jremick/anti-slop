@@ -37,7 +37,7 @@ SQL_LITERAL_RETURN_RE = re.compile(
 SQL_ROUTINE_START_RE = re.compile(
     r"^\s*(?:CREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?|ALTER\s+)"
     r"(?:FUNCTION|PROCEDURE|PROC|TRIGGER|PACKAGE\s+BODY)\s+"
-    r"((?:[A-Za-z_][\w$]*|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])(?:\.(?:[A-Za-z_][\w$]*|\"[^\"]+\"|`[^`]+`|\[[^\]]+\]))*)",
+    r"((?:[A-Za-z_][\w$]*|\"[^\"]*\"|`[^`]*`|\[[^\]]*\])(?:\.(?:[A-Za-z_][\w$]*|\"[^\"]*\"|`[^`]*`|\[[^\]]*\]))*)",
     re.IGNORECASE,
 )
 SQL_ROUTINE_BLOCK_TOKEN_RE = re.compile(
@@ -170,7 +170,6 @@ def _normalize_sql_routine_name(raw_name: str) -> str:
 
 def find_sql_routines(raw_lines: Sequence[str], code_only: Sequence[str]) -> List[Tuple[str, int, int, int, int]]:
     """Return [(name, start_ln, end_ln, non_blank_lines, branches)] for SQL functions/procedures/triggers."""
-    del raw_lines
     n = len(code_only)
     routines: List[Tuple[str, int, int, int, int]] = []
     i = 0
@@ -183,10 +182,12 @@ def find_sql_routines(raw_lines: Sequence[str], code_only: Sequence[str]) -> Lis
         if end_excl is None:
             i += 1
             continue
+        raw_m = SQL_ROUTINE_START_RE.match(raw_lines[i]) if i < len(raw_lines) else None
+        raw_name = raw_m.group(1) if raw_m else m.group(1)
         slice_lines = code_only[i:end_excl]
         non_blank = sum(1 for ln in slice_lines if ln.strip())
         branches = sum(len(SQL_BRANCH_RE.findall(ln)) for ln in slice_lines)
-        routines.append((_normalize_sql_routine_name(m.group(1)), i + 1, end_excl, non_blank, branches))
+        routines.append((_normalize_sql_routine_name(raw_name), i + 1, end_excl, non_blank, branches))
         i = max(end_excl, i + 1)
     return routines
 

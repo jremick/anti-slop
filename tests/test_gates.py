@@ -2064,6 +2064,8 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             'INSERT INTO snippets(body) VALUES ("RAISE DEBUG example");',
             'INSERT INTO snippets(body) VALUES ("escaped \\"RAISE DEBUG\\" example");',
             'INSERT INTO snippets(body) VALUES ("\n-- TODO: inside multiline double-quoted string\nRAISE DEBUG example\n");',
+            "SELECT [RAISE DEBUG] FROM t;",
+            "SELECT `RAISE DEBUG` FROM t;",
             "SELECT E'don\\'t stop -- TODO: not a comment';",
             "RAISE EXCEPTION 'Invalid currency %', cur; -- legacy currencies were unimplemented in v1",
             "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET @had_err = 1;",

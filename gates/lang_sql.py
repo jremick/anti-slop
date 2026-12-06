@@ -11,7 +11,9 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 
 SQL_EXTENSIONS = frozenset({".sql"})
+SQL_SIMPLE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.-]*$")
 SQL_QUOTED_IDENT_TOK_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_$.-]*)"(?!")')
+SQL_BACKTICK_IDENT_TOK_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_$.-]*)`(?!`)")
 SQL_RESERVED_IDENT_WORDS = frozenset({
     "BEGIN", "END", "CASE", "WHEN", "IF", "ELSIF", "ELSEIF", "LOOP",
     "WHILE", "FOR", "RETURN", "RAISE", "THROW", "RAISERROR", "SIGNAL", "DECLARE",
@@ -60,13 +62,12 @@ def _consume_sql_quote_char(
     line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool
 ) -> int:
     q = state["quote"]
-    emit = (q == "`") or preserve_strings
     if line[i : i + 2] == q + q:
-        if emit:
+        if preserve_strings:
             chars.append(q + q)
         return i + 2
     if _is_sql_backslash_escape(line, i, state):
-        if emit:
+        if preserve_strings:
             chars.append(line[i : i + 2])
         return i + 2
     if line[i] == q:
@@ -74,7 +75,7 @@ def _consume_sql_quote_char(
         state["backslash_escape"] = False
         chars.append(q)
         return i + 1
-    if emit:
+    if preserve_strings:
         chars.append(line[i])
     return i + 1
 
@@ -135,31 +136,45 @@ def _open_sql_dollar(
     return dm.end()
 
 
-def _open_sql_double_quote(line: str, i: int, state: Dict[str, Any], chars: List[str]) -> int:
-    m_ident = SQL_QUOTED_IDENT_TOK_RE.match(line, i)
+def _open_sql_ident_quote(
+    line: str, i: int, ch: str, state: Dict[str, Any], chars: List[str]
+) -> int:
+    pat = SQL_QUOTED_IDENT_TOK_RE if ch == '"' else SQL_BACKTICK_IDENT_TOK_RE
+    m_ident = pat.match(line, i)
     if m_ident and m_ident.group(1).upper() not in SQL_RESERVED_IDENT_WORDS:
         chars.append(m_ident.group(0))
         return m_ident.end()
-    state["quote"] = '"'
-    state["backslash_escape"] = True
-    chars.append('"')
+    state["quote"] = ch
+    state["backslash_escape"] = ch == '"'
+    chars.append(ch)
     return i + 1
 
 
-def _open_sql_quote_or_bracket(line: str, i: int, state: Dict[str, Any], chars: List[str]) -> int:
+def _open_sql_bracket(line: str, i: int, chars: List[str], preserve_strings: bool) -> int:
+    close_b = line.find("]", i + 1)
+    if close_b == -1 or ";" in line[i + 1 : close_b] or "(" in line[i + 1 : close_b]:
+        return -1
+    inner = line[i + 1 : close_b]
+    keep = preserve_strings or (
+        bool(SQL_SIMPLE_IDENT_RE.match(inner)) and inner.upper() not in SQL_RESERVED_IDENT_WORDS
+    )
+    chars.append(line[i : close_b + 1] if keep else "[]")
+    return close_b + 1
+
+
+def _open_sql_quote_or_bracket(
+    line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool
+) -> int:
     ch = line[i]
     if ch == "[":
-        close_b = line.find("]", i + 1)
-        if close_b != -1 and ";" not in line[i + 1 : close_b] and "(" not in line[i + 1 : close_b]:
-            chars.append(line[i : close_b + 1])
-            return close_b + 1
-    if ch == '"':
-        return _open_sql_double_quote(line, i, state, chars)
-    if ch in ("'", "`"):
-        state["quote"] = ch
-        is_pg_escape = ch == "'" and i > 0 and line[i - 1] in ("E", "e")
+        return _open_sql_bracket(line, i, chars, preserve_strings)
+    if ch in ('"', "`"):
+        return _open_sql_ident_quote(line, i, ch, state, chars)
+    if ch == "'":
+        state["quote"] = "'"
+        is_pg_escape = i > 0 and line[i - 1] in ("E", "e")
         state["backslash_escape"] = is_pg_escape and (i == 1 or not (line[i - 2].isalnum() or line[i - 2] == "_"))
-        chars.append(ch)
+        chars.append("'")
         return i + 1
     return -1
 
@@ -182,7 +197,7 @@ def _consume_sql_open(
         return i + 2
     if line[i] == "$":
         return _open_sql_dollar(line, i, state, chars, preserve_strings, prev_tail)
-    return _open_sql_quote_or_bracket(line, i, state, chars)
+    return _open_sql_quote_or_bracket(line, i, state, chars, preserve_strings)
 
 
 def _scan_sql_single_line(

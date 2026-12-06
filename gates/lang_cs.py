@@ -119,7 +119,7 @@ def find_cs_test_skips(source: str) -> List[Tuple[int, int, str]]:
     code_only, _ = scan_cs_lines(lines)
     comment_stripped = strip_cs_comments(lines)
     hits: List[Tuple[int, int, str]] = []
-    for s_ln, e_ln, attr_code, _ in iter_cs_attributes(code_only, comment_stripped):
+    for s_ln, e_ln, attr_code, _, _, _, _ in iter_cs_attributes(code_only, comment_stripped):
         sm = CS_SKIP_ATTR_NAME_RE.match(attr_code)
         if sm and CS_SKIP_ARG_RE.search(attr_code[sm.end() :]):
             hits.append((s_ln, e_ln, "[" + sm.group(0).strip() + "Skip/Ignore/Explicit)]"))
@@ -170,7 +170,7 @@ def find_cs_suppressions(source: str) -> List[Tuple[int, int, str]]:
     for ln, body in comments:
         comments_by_line.setdefault(ln, []).append(body)
     hits = _find_cs_directive_suppressions(code_only, comments_by_line)
-    for s_ln, e_ln, attr_code, attr_raw in iter_cs_attributes(code_only, comment_stripped):
+    for s_ln, e_ln, attr_code, attr_raw, _, _, _ in iter_cs_attributes(code_only, comment_stripped):
         if not CS_SUPPRESS_ATTR_NAME_RE.match(attr_code):
             continue
         jm = CS_JUSTIFICATION_RE.search(attr_raw)
