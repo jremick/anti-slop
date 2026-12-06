@@ -11,6 +11,11 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 
 SQL_EXTENSIONS = frozenset({".sql"})
+SQL_QUOTED_IDENT_TOK_RE = re.compile(r'"([A-Za-z_][A-Za-z0-9_$.-]*)"(?!")')
+SQL_RESERVED_IDENT_WORDS = frozenset({
+    "BEGIN", "END", "CASE", "WHEN", "IF", "ELSIF", "ELSEIF", "LOOP",
+    "WHILE", "FOR", "RETURN", "RAISE", "THROW", "RAISERROR", "SIGNAL", "DECLARE",
+})
 SQL_DOLLAR_TAG_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_BODY_BEFORE_DOLLAR_RE = re.compile(r"(?:\b(?:AS|DO)\b|\bLANGUAGE\s+[A-Za-z_]\w*)\s*$", re.IGNORECASE)
 SQL_TODO_RE = re.compile(r"(?:^\s*\*?\s*(?:TODO|FIXME)\b|\b(?:TODO|FIXME)\s*[:(\[])")
@@ -44,7 +49,7 @@ def is_sql_path(path: str) -> bool:
 
 
 def _is_sql_backslash_escape(line: str, i: int, state: Dict[str, Any]) -> bool:
-    if state["quote"] != "'" or line[i] != "\\" or i + 1 >= len(line):
+    if state["quote"] not in ("'", '"') or line[i] != "\\" or i + 1 >= len(line):
         return False
     if state["backslash_escape"]:
         return True
@@ -55,7 +60,7 @@ def _consume_sql_quote_char(
     line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool
 ) -> int:
     q = state["quote"]
-    emit = (q in ('"', "`")) or preserve_strings
+    emit = (q == "`") or preserve_strings
     if line[i : i + 2] == q + q:
         if emit:
             chars.append(q + q)
@@ -130,6 +135,17 @@ def _open_sql_dollar(
     return dm.end()
 
 
+def _open_sql_double_quote(line: str, i: int, state: Dict[str, Any], chars: List[str]) -> int:
+    m_ident = SQL_QUOTED_IDENT_TOK_RE.match(line, i)
+    if m_ident and m_ident.group(1).upper() not in SQL_RESERVED_IDENT_WORDS:
+        chars.append(m_ident.group(0))
+        return m_ident.end()
+    state["quote"] = '"'
+    state["backslash_escape"] = True
+    chars.append('"')
+    return i + 1
+
+
 def _open_sql_quote_or_bracket(line: str, i: int, state: Dict[str, Any], chars: List[str]) -> int:
     ch = line[i]
     if ch == "[":
@@ -137,7 +153,9 @@ def _open_sql_quote_or_bracket(line: str, i: int, state: Dict[str, Any], chars: 
         if close_b != -1 and ";" not in line[i + 1 : close_b] and "(" not in line[i + 1 : close_b]:
             chars.append(line[i : close_b + 1])
             return close_b + 1
-    if ch in ("'", '"', "`"):
+    if ch == '"':
+        return _open_sql_double_quote(line, i, state, chars)
+    if ch in ("'", "`"):
         state["quote"] = ch
         is_pg_escape = ch == "'" and i > 0 and line[i - 1] in ("E", "e")
         state["backslash_escape"] = is_pg_escape and (i == 1 or not (line[i - 2].isalnum() or line[i - 2] == "_"))

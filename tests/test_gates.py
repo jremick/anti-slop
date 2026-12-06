@@ -1979,6 +1979,18 @@ class GateAssetsIntegrityTests(unittest.TestCase):
         res_interp_comment = diff_check.check_diff(_mk_diff("src/Lex.cs", cs_lexer_bad[-1]), no_budget=True)
         self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_comment["errors"]))
 
+        # Executable code inside interpolation expressions is scanned while inner string literals stay masked.
+        res_interp_dbg = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"debug launched: {System.Diagnostics.Debugger.Launch()}";\n'),
+            no_budget=True,
+        )
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_dbg["errors"]))
+        res_interp_str_ok = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"label: {Format("Debugger.Launch()")}";\n'),
+            no_budget=True,
+        )
+        self.assertTrue(res_interp_str_ok["ok"], msg=res_interp_str_ok["errors"])
+
         cs_raw_embedded = 'var s = """has "quoted" // TODO: not a comment""";\n'
         self.assertTrue(diff_check.check_diff(_mk_diff("src/Lex.cs", cs_raw_embedded), no_budget=True)["ok"])
 
@@ -2039,6 +2051,7 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             ("db/a.sql", "SELECT [Customer's Name] FROM orders;\n-- TODO: real todo", "DIFF-STUB-TODO"),
             ("db/a.sql", "RAISE EXCEPTION\n  'Not implemented yet';", "DIFF-STUB-NOT-IMPLEMENTED"),
             ("db/a.sql", "SIGNAL SQLSTATE '45000'\n  SET MESSAGE_TEXT = 'not implemented';", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/a.sql", 'SIGNAL SQLSTATE \'45000\' SET MESSAGE_TEXT = "not implemented";', "DIFF-STUB-NOT-IMPLEMENTED"),
             ("db/a.sql", "DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN END;", "DIFF-SILENT-CATCH"),
         ]
         for path, snippet, code in sql_bad:
@@ -2048,6 +2061,9 @@ class GateAssetsIntegrityTests(unittest.TestCase):
         sql_ok = [
             "/* outer /* inner */ RAISE DEBUG 'still commented'; */",
             "INSERT INTO snippets(body) VALUES ($text$\n-- TODO: example shown to users\nRAISE DEBUG example\n$text$);",
+            'INSERT INTO snippets(body) VALUES ("RAISE DEBUG example");',
+            'INSERT INTO snippets(body) VALUES ("escaped \\"RAISE DEBUG\\" example");',
+            'INSERT INTO snippets(body) VALUES ("\n-- TODO: inside multiline double-quoted string\nRAISE DEBUG example\n");',
             "SELECT E'don\\'t stop -- TODO: not a comment';",
             "RAISE EXCEPTION 'Invalid currency %', cur; -- legacy currencies were unimplemented in v1",
             "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET @had_err = 1;",

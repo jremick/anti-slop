@@ -32,12 +32,17 @@ def _step_inner_quote(line: str, i: int, state: Dict[str, Any], chars: List[str]
         if line[i] == '"':
             state["inner_q"] = ""
             state["inner_verbatim"] = False
+            chars.append('"')
+            return i + 1
     else:
         if line[i] == "\\" and i + 1 < len(line):
             _emit(chars, line[i : i + 2], preserve_strings)
             return i + 2
         if line[i] == state["inner_q"]:
+            q = state["inner_q"]
             state["inner_q"] = ""
+            chars.append(q)
+            return i + 1
     _emit(chars, line[i], preserve_strings)
     return i + 1
 
@@ -46,7 +51,7 @@ def _step_interp_expr(
     line: str, i: int, lineno: int, state: Dict[str, Any], chars: List[str],
     block_buf: List[str], comments: List[Tuple[int, str]], preserve_strings: bool,
 ) -> int:
-    """Advance inside a `{...}` interpolation hole (handling comments, quotes, and nested braces)."""
+    """Advance inside a `{...}` interpolation hole (preserving executable code while masking inner strings)."""
     if state["inner_q"]:
         return _step_inner_quote(line, i, state, chars, preserve_strings)
     if line[i : i + 2] == "//":
@@ -55,22 +60,28 @@ def _step_interp_expr(
     if line[i : i + 2] == "/*":
         state["in_block"] = True
         block_buf.clear()
-        _emit(chars, " ", preserve_strings)
+        chars.append(" ")
         return i + 2
     if line[i : i + 2] == '@"':
         state["inner_q"] = '"'
         state["inner_verbatim"] = True
-        _emit(chars, '@"', preserve_strings)
+        chars.append('@"' if preserve_strings else '"')
         return i + 2
     ch = line[i]
     if ch in ('"', "'"):
         state["inner_q"] = ch
         state["inner_verbatim"] = False
-    elif ch == "{":
+        chars.append(ch)
+        return i + 1
+    if ch == "{":
         state["interp_braces"] += 1
-    elif ch == "}":
+        chars.append("{")
+        return i + 1
+    if ch == "}":
         state["interp_braces"] -= 1
-    _emit(chars, ch, preserve_strings)
+        chars.append(' "' if state["interp_braces"] == 0 and not preserve_strings else "}")
+        return i + 1
+    chars.append(ch)
     return i + 1
 
 
@@ -88,7 +99,7 @@ def _step_interp_string(
             return i + 2
         if line[i] == "{":
             state["interp_braces"] = 1
-            _emit(chars, "{", preserve_strings)
+            chars.append("{" if preserve_strings else '" ')
             return i + 1
     return _step_string_body(line, i, state, chars, preserve_strings, is_verbatim=is_verbatim)
 
