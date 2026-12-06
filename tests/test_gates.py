@@ -1966,15 +1966,18 @@ class GateAssetsIntegrityTests(unittest.TestCase):
                 f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
             )
 
-        # 1. C# 11 multi-line interpolation, verbatim inside hole, raw string embedded quote & 5-quote ending.
+        # 1. C# 11 multi-line interpolation (incl. comments with apostrophes/braces), verbatim inside hole, raw strings.
         cs_lexer_bad = [
             'var s = $"Total: {\n    items.Count()\n}";\nvar ok = $@"hello";\n// TODO: real todo\n',
             'var s = $@"path={@"C:\\tmp\\"}";\n// TODO: real todo after verbatim hole\n',
             'var s = """"hello "world"""""; // TODO: real todo after 5-quote raw string\n',
+            'var s = $"Total: {\n    // Don\'t format twice.\n    /* Don\'t close } early */\n    items.Count()\n}";\nDebugger.Break();\n// TODO: implement\n',
         ]
         for snippet in cs_lexer_bad:
             res = diff_check.check_diff(_mk_diff("src/Lex.cs", snippet), no_budget=True)
             self.assertIn("DIFF-STUB-TODO", _codes(res["errors"]), msg=snippet)
+        res_interp_comment = diff_check.check_diff(_mk_diff("src/Lex.cs", cs_lexer_bad[-1]), no_budget=True)
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_comment["errors"]))
 
         cs_raw_embedded = 'var s = """has "quoted" // TODO: not a comment""";\n'
         self.assertTrue(diff_check.check_diff(_mk_diff("src/Lex.cs", cs_raw_embedded), no_budget=True)["ok"])

@@ -42,10 +42,21 @@ def _step_inner_quote(line: str, i: int, state: Dict[str, Any], chars: List[str]
     return i + 1
 
 
-def _step_interp_expr(line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool) -> int:
-    """Advance inside a `{...}` interpolation hole (handling verbatim/regular quotes and braces)."""
+def _step_interp_expr(
+    line: str, i: int, lineno: int, state: Dict[str, Any], chars: List[str],
+    block_buf: List[str], comments: List[Tuple[int, str]], preserve_strings: bool,
+) -> int:
+    """Advance inside a `{...}` interpolation hole (handling comments, quotes, and nested braces)."""
     if state["inner_q"]:
         return _step_inner_quote(line, i, state, chars, preserve_strings)
+    if line[i : i + 2] == "//":
+        comments.append((lineno, line[i + 2 :]))
+        return len(line)
+    if line[i : i + 2] == "/*":
+        state["in_block"] = True
+        block_buf.clear()
+        _emit(chars, " ", preserve_strings)
+        return i + 2
     if line[i : i + 2] == '@"':
         state["inner_q"] = '"'
         state["inner_verbatim"] = True
@@ -64,13 +75,14 @@ def _step_interp_expr(line: str, i: int, state: Dict[str, Any], chars: List[str]
 
 
 def _step_interp_string(
-    line: str, i: int, state: Dict[str, Any], chars: List[str],
+    line: str, i: int, lineno: int, state: Dict[str, Any], chars: List[str],
+    block_buf: List[str], comments: List[Tuple[int, str]],
     preserve_strings: bool, *, is_verbatim: bool,
 ) -> int:
     is_interp = state["verbatim_interp"] if is_verbatim else True
     if is_interp:
         if state["interp_braces"] > 0:
-            return _step_interp_expr(line, i, state, chars, preserve_strings)
+            return _step_interp_expr(line, i, lineno, state, chars, block_buf, comments, preserve_strings)
         if line[i : i + 2] in ("{{", "}}"):
             _emit(chars, line[i : i + 2], preserve_strings)
             return i + 2
@@ -113,7 +125,8 @@ def _consume_cs_multiline(
             comments.append((lineno, "".join(block_buf)))
             block_buf.clear()
             state["in_block"] = False
-            chars.append(" ")
+            if preserve_strings or not (state["in_verbatim"] or state["in_interp_str"]):
+                chars.append(" ")
             return i + 2
         block_buf.append(line[i])
         return i + 1
@@ -126,7 +139,10 @@ def _consume_cs_multiline(
         step = max(1, qcount)
         _emit(chars, line[i : i + step], preserve_strings)
         return i + step
-    return _step_interp_string(line, i, state, chars, preserve_strings, is_verbatim=not state["in_interp_str"])
+    return _step_interp_string(
+        line, i, lineno, state, chars, block_buf, comments,
+        preserve_strings, is_verbatim=not state["in_interp_str"],
+    )
 
 
 def _open_cs_dollar_string(
@@ -200,6 +216,19 @@ def _step_simple_quote(
     return i + 1, quote_char
 
 
+def _finish_cs_line(
+    lineno: int, state: Dict[str, Any], block_buf: List[str], comments: List[Tuple[int, str]]
+) -> None:
+    if state["in_block"] and block_buf:
+        comments.append((lineno, "".join(block_buf)))
+    if state["inner_q"] and not state["inner_verbatim"]:
+        state["inner_q"] = ""
+    if state["in_interp_str"] and state["interp_braces"] == 0:
+        state["in_interp_str"] = False
+        state["inner_q"] = ""
+        state["inner_verbatim"] = False
+
+
 def _scan_cs_single_line(
     line: str, lineno: int, state: Dict[str, Any], comments: List[Tuple[int, str]],
     *, preserve_strings: bool,
@@ -222,12 +251,7 @@ def _scan_cs_single_line(
             continue
         chars.append(line[i])
         i += 1
-    if state["in_block"] and block_buf:
-        comments.append((lineno, "".join(block_buf)))
-    if state["in_interp_str"] and state["interp_braces"] == 0:
-        state["in_interp_str"] = False
-        state["inner_q"] = ""
-        state["inner_verbatim"] = False
+    _finish_cs_line(lineno, state, block_buf, comments)
     return "".join(chars)
 
 
