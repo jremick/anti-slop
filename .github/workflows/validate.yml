@@ -67,6 +67,9 @@ jobs:
             gates/cli.py
             gates/diff_check.py
             gates/git_diff.py
+            gates/lang_cs.py
+            gates/lang_cs_structural.py
+            gates/lang_sql.py
             gates/learn.py
             gates/mutate.py
             gates/review.py

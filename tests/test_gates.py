@@ -1743,6 +1743,149 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             )
             self.assertEqual(proc_override.returncode, 0, msg=proc_override.stdout + proc_override.stderr)
 
+    def test_host_path_skips_url_and_spa_hash_routes_while_catching_real_paths(self) -> None:
+        spa_home = "/" + "home/" + "case/59/documents"
+        spa_reports = "/" + "home/" + "reports/summary"
+        real_mac = "/" + "Users/" + "alice/repo/data.json"
+        real_linux = "/" + "home/" + "bob/venv/bin/python"
+
+        good_lines = [
+            f"| 1 | Documentation, `#!{spa_home}` | grid |",
+            f'const url = "https://app.example.com/#!{spa_reports}";',
+            f'const route = "#{spa_home}";',
+            f"const ipv6 = 'https://[::1]{spa_home}';",
+        ]
+        for line in good_lines:
+            res = diff_check.check_host_paths(line, source="docs/walk.md")
+            self.assertEqual(res, [], msg=f"Unexpected host-path hit for {line!r}: {res}")
+
+        bad_lines = [
+            f"#!{real_linux}",
+            f"    #!{real_linux}",
+            f"See `{real_mac}` for screenshots.",
+            f"file://{real_mac}",
+            f"#{real_mac}",
+        ]
+        for line in bad_lines:
+            res = diff_check.check_host_paths(line, source="docs/walk.md")
+            self.assertEqual(_codes(res), {"DIFF-HOST-PATH"}, msg=f"Expected hit for {line!r}")
+
+    def test_js_ts_suppression_accepts_preceding_rationale_comment(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        valid_snippets = [
+            "// Playwright requires a destructured fixture list.\n// eslint-disable-next-line no-empty-pattern\nasync ({}) => {};",
+            "// Hook callback is recreated per render; only hint matters.\n// eslint-disable-next-line react-hooks/exhaustive-deps\nuseEffect(() => {}, [a]);",
+            "// Upstream library lacks typed overload.\n// @ts-expect-error\nconst x = legacyCall();",
+        ]
+        for snippet in valid_snippets:
+            res = diff_check.check_diff(_mk_diff("src/ui.tsx", snippet))
+            self.assertTrue(res["ok"], msg=f"Expected valid suppression for {snippet!r}: {res['errors']}")
+
+        invalid_snippets = [
+            "// Blanket ignore must still fail even with rationale.\n// eslint-disable-next-line\nfoo();",
+            "// @ts-ignore must still fail even with rationale.\n// @ts-ignore\nconst y = 1;",
+            "// eslint-disable-next-line no-console\nconsole.log(1);",
+        ]
+        for snippet in invalid_snippets:
+            res = diff_check.check_diff(_mk_diff("src/ui.tsx", snippet))
+            self.assertIn("DIFF-SUPPRESSION", _codes(res["errors"]), msg=snippet)
+
+    def test_csharp_diff_gates_catch_skips_suppressions_catches_stubs_and_debugger(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        bad_cases = [
+            ("tests/OrderTests.cs", '[Fact(Skip = "flaky")]\npublic void Runs() {}', "DIFF-TEST-SKIP"),
+            ("tests/OrderTests.cs", '[Theory(\n    DisplayName = "x",\n    Skip = "wip"\n)]\npublic void Runs() {}', "DIFF-TEST-SKIP"),
+            ("tests/OrderTests.cs", "[Ignore]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("src/App.cs", "#pragma warning disable\nvar x = 1;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", "#pragma warning disable CS0168\nvar x = 1;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", "#nullable disable\nstring s = null;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", '[SuppressMessage("Naming", "CA1711")]\npublic class FooStack {}', "DIFF-SUPPRESSION"),
+            ("src/App.cs", "try { Run(); } catch { }", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "try { Run(); }\ncatch (Exception ex)\n{\n    // ignore\n}", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "public void Run() { throw new NotImplementedException(); }", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("src/App.cs", "public void Run() { Debugger.Break(); }", "DIFF-DEBUG-LEFTOVER"),
+            ("src/App.cs", "// TODO: finish wiring\npublic void Run() {}", "DIFF-STUB-TODO"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}, got {res['errors']}")
+
+        valid_cs = (
+            "using System.Diagnostics.CodeAnalysis;\n"
+            "// Name fixed by ADR 0041.\n"
+            "#pragma warning disable CS0168\n"
+            "#pragma warning restore CS0168\n"
+            "[\n"
+            '    SuppressMessage("Naming", "CA1711", Justification = "Matches Aspire stack naming.")\n'
+            "]\n"
+            "public sealed class CleanStack\n"
+            "{\n"
+            "    [JsonIgnore]\n"
+            '    public string Raw { get; } = """// TODO: not a comment Debugger.Break()""";\n'
+            '    public string Verbatim { get; } = @"C:\\tmp\\";\n'
+            "    public void Run()\n"
+            "    {\n"
+            "        try { Work(); }\n"
+            "        catch (OperationCanceledException) { }\n"
+            "        catch (Exception ex) { Log(ex); throw; }\n"
+            "    }\n"
+            "}\n"
+        )
+        res_ok = diff_check.check_diff(_mk_diff("src/CleanStack.cs", valid_cs), no_budget=True)
+        self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
+
+    def test_sql_diff_gates_catch_todos_not_impl_silent_catch_debug_and_host_paths(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        real_host = "/" + "Users/" + "alice/dump.csv"
+        bad_cases = [
+            ("migrations/01.sql", "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $body$\nBEGIN\n  -- TODO: enforce check\nEND;\n$body$;", "DIFF-STUB-TODO"),
+            ("migrations/01.sql", "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  RAISE EXCEPTION 'not implemented';\nEND;\n$$;", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("migrations/01.sql", "BEGIN\n  PERFORM work();\nEXCEPTION WHEN OTHERS THEN\n  NULL;\nEND;", "DIFF-SILENT-CATCH"),
+            ("migrations/01.sql", "BEGIN TRY EXEC work; END TRY BEGIN CATCH END CATCH", "DIFF-SILENT-CATCH"),
+            ("migrations/01.sql", "RAISE DEBUG 'trace %', x;", "DIFF-DEBUG-LEFTOVER"),
+            ("migrations/01.sql", f"COPY items FROM '{real_host}';", "DIFF-HOST-PATH"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}, got {res['errors']}")
+
+        valid_sql = (
+            "CREATE FUNCTION app.save_item(x text) RETURNS jsonb LANGUAGE plpgsql AS $body$\n"
+            "BEGIN\n"
+            "  IF x IS NULL THEN\n"
+            "    RAISE EXCEPTION 'Item required' USING ERRCODE = '22023';\n"
+            "  END IF;\n"
+            "  PERFORM $$literal -- TODO: not a comment$$;\n"
+            "  INSERT INTO items(note) VALUES ('TODO: user note');\n"
+            "  RETURN jsonb_build_object('ok', true);\n"
+            "EXCEPTION WHEN unique_violation THEN\n"
+            "  NULL;\n"
+            "WHEN OTHERS THEN\n"
+            "  RAISE;\n"
+            "END;\n"
+            "$body$;\n"
+        )
+        res_ok = diff_check.check_diff(_mk_diff("migrations/02.sql", valid_sql), no_budget=True)
+        self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

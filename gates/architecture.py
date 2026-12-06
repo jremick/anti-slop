@@ -33,6 +33,7 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 from gates import diff_check as _dc  # noqa: E402
+from gates import lang_cs_structural as _cs_struct  # noqa: E402
 
 
 DEFAULT_MIN_SCATTER_MODULES = 3
@@ -45,6 +46,8 @@ EXCLUDED_SCAN_DIRS = frozenset({
     "node_modules",
     "dist",
     "build",
+    "bin",
+    "obj",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
@@ -289,7 +292,7 @@ def _is_supported_arch_module(rel_path: str) -> bool:
     if _is_test_or_excluded_module(rel_path):
         return False
     suffix = Path(rel_path).suffix.lower()
-    return suffix == ".py" or _dc._is_js_ts_path(rel_path)
+    return suffix == ".py" or _dc._is_js_ts_path(rel_path) or _dc._is_cs_path(rel_path)
 
 
 def _bench_case_prefix(rel_path: str) -> Optional[str]:
@@ -1929,6 +1932,8 @@ def check_boundary_scatter(
             reads = _extract_py_env_reads(text)
         elif _dc._is_js_ts_path(rel):
             reads = _extract_js_ts_env_reads(text)
+        elif _dc._is_cs_path(rel):
+            reads = _cs_struct.extract_cs_env_reads(text)
         else:
             continue
         for key, lines in reads.items():

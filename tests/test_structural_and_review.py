@@ -1106,6 +1106,84 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
         self.assertTrue(rep_allowed["ok"], msg=rep_allowed["errors"])
         self.assertEqual(rep_allowed["warnings"], [])
 
+    def test_csharp_structural_detectors_and_primary_ctor_safety(self) -> None:
+        bad_test = (
+            "public sealed class BadTests\n{\n"
+            "    [Fact]\n    public void NoAssertions()\n    {\n        var x = 1 + 1;\n    }\n"
+            "    [Fact]\n    public void Tautology()\n    {\n        Assert.True(true);\n    }\n"
+            "    [Fact]\n    public void RealAssertion()\n    {\n        Assert.Equal(\"a\", \"b\");\n    }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("tests/BadTests.cs", bad_test)
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["assertion_free", "tautological"])
+
+        bad_cs = (
+            "public sealed class Svc\n{\n"
+            '    private readonly string _key = Environment.GetEnvironmentVariable("API_SECRET") ?? "dev-secret";\n'
+            "    public int Parse(string s)\n    {\n"
+            "        try { return int.Parse(s); }\n"
+            "        catch (Exception)\n        {\n            return 0;\n        }\n"
+            "    }\n"
+            "    /// <summary>\n"
+            "    /// var a = 1;\n"
+            "    /// var b = 2;\n"
+            "    /// return a + b;\n"
+            "    /// </summary>\n"
+            "    public int DocOk() => 1;\n"
+            "    // var old1 = Compute(1);\n"
+            "    // var old2 = Compute(2);\n"
+            "    // return old1 + old2;\n"
+            "}\n"
+        )
+        sf = structural.check_silent_fallbacks_in_source("src/Svc.cs", bad_cs)
+        self.assertEqual({f["meta"]["kind"] for f in sf}, {"sensitive_env_default", "cs_catch_fallback"})
+        cc = structural.check_commented_code_in_source("src/Svc.cs", bad_cs)
+        self.assertEqual(len(cc), 1)
+        self.assertGreater(cc[0]["line"], 15)  # XML doc comments ignored, // block caught.
+
+        # C# 12 primary-constructor class with small methods must NOT trigger STRUCT-GOD-FUNCTION.
+        body_lines = "\n".join(f"    public int M{i}() => {i};" for i in range(70))
+        primary_ctor_cls = f"public sealed class BigHolder(Dep dep)\n{{\n{body_lines}\n}}\n"
+        god = structural.check_god_growth_in_source("src/BigHolder.cs", primary_ctor_cls, max_file_lines=0)
+        self.assertEqual(god, [])
+
+    def test_sql_structural_detectors_and_migration_redefinition_dedup(self) -> None:
+        bad_sql = (
+            "CREATE FUNCTION app.calc(n integer) RETURNS jsonb LANGUAGE plpgsql AS $body$\n"
+            "BEGIN\n"
+            "  -- SELECT id FROM old_orders;\n"
+            "  -- UPDATE old_orders SET total = 0;\n"
+            "  -- DELETE FROM old_orders WHERE id = n;\n"
+            "  RETURN jsonb_build_object('n', n);\n"
+            "EXCEPTION WHEN OTHERS THEN\n"
+            "  RETURN '{}'::jsonb;\n"
+            "END;\n"
+            "$body$;\n"
+        )
+        sf = structural.check_silent_fallbacks_in_source("migrations/01.sql", bad_sql)
+        self.assertEqual(_codes(sf), {"STRUCT-SILENT-FALLBACK"})
+        cc = structural.check_commented_code_in_source("migrations/01.sql", bad_sql)
+        self.assertEqual(_codes(cc), {"STRUCT-COMMENTED-CODE"})
+
+        # Returning a real non-empty error string must NOT trigger STRUCT-SILENT-FALLBACK.
+        ok_sql = (
+            "CREATE FUNCTION app.safe_fn() RETURNS text LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  RETURN 'ok';\nEXCEPTION WHEN OTHERS THEN\n  RETURN 'Denied';\nEND;\n$$;\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("migrations/02.sql", ok_sql), [])
+
+        # Duplicated logic across DIFFERENT functions is flagged; redefining the SAME routine in a later migration is not.
+        shared_body = "\n".join(
+            f"  v_total := v_total + coalesce((entry->>'field_{i}')::numeric, 0);" for i in range(7)
+        )
+        mig1 = f"CREATE FUNCTION app.fn_a(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total;\nEND;\n$b$;\n"
+        mig2_redef = f"CREATE OR REPLACE FUNCTION app.fn_a(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total + 1;\nEND;\n$b$;\n"
+        mig3_copy = f"CREATE FUNCTION app.fn_b(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total;\nEND;\n$b$;\n"
+        redef_hits = structural.check_duplicate_blocks({"m/01.sql": (mig1, None), "m/02.sql": (mig2_redef, None)})
+        self.assertEqual(redef_hits, [])
+        copy_hits = structural.check_duplicate_blocks({"m/01.sql": (mig1, None), "m/03.sql": (mig3_copy, None)})
+        self.assertEqual(_codes(copy_hits), {"STRUCT-DUPLICATE-BLOCK"})
+
 
 if __name__ == "__main__":
     unittest.main()

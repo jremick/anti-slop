@@ -43,6 +43,13 @@ import tempfile
 import tokenize
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
+_PKG_PARENT = str(Path(__file__).resolve().parents[1])
+if _PKG_PARENT not in sys.path:
+    sys.path.insert(0, _PKG_PARENT)
+
+from gates import lang_cs as _cs  # noqa: E402
+from gates import lang_sql as _sql  # noqa: E402
+
 
 # [Heuristic] Starting diff budgets; calibrate locally against repo PR telemetry.
 DEFAULT_MAX_NET_LOC = 400
@@ -53,6 +60,7 @@ CODE_EXTENSIONS = frozenset({
     ".go", ".rs", ".java", ".kt", ".swift",
     ".c", ".cc", ".cpp", ".h", ".hpp", ".cs",
     ".rb", ".php", ".sh", ".bash", ".zsh", ".scala",
+    ".sql",
 })
 
 MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown"})
@@ -91,7 +99,9 @@ COMMENT_TODO_RE = re.compile(
 C_COMMENT_TODO_RE = re.compile(
     r"(?:^\s*\*?\s*(?:TODO|FIXME)\b|\b(?:TODO|FIXME)\s*[:(\[])"
 )
-NOT_IMPL_RE = re.compile(r"\braise\s+NotImplementedError\b|\bthrow\s+new\s+NotImplementedError\b")
+NOT_IMPL_RE = re.compile(
+    r"\braise\s+NotImplementedError\b|\bthrow\s+new\s+(?:(?:global::)?System\.)?(?:NotImplementedError|NotImplementedException)\b"
+)
 BARE_PASS_RE = re.compile(r"^\s*pass\s*(?:#.*)?$")
 INLINE_DEF_PASS_RE = re.compile(r"^\s*(?:async\s+)?def\s+\w+.*:\s*pass\s*(?:#.*)?$")
 DEF_HEADER_RE = re.compile(r"^(\s*)(?:async\s+)?def\s+\w+")
@@ -133,9 +143,11 @@ REAL_UPPERCASE_SEGMENTS = frozenset({
 
 JS_TS_EXTENSIONS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"})
 GO_EXTENSIONS = frozenset({".go"})
+CS_EXTENSIONS = _cs.CS_EXTENSIONS
+SQL_EXTENSIONS = _sql.SQL_EXTENSIONS
 
 TEST_FILENAME_RE = re.compile(
-    r"^(?:test_.*\.py|.*_test\.py|.*\.(?:test|spec)\.(?:[cm]?[jt]sx?))$",
+    r"^(?:test_.*\.py|.*_test\.py|.*\.(?:test|spec)\.(?:[cm]?[jt]sx?)|.*(?:Tests?|Specs?)(?:\.[A-Za-z0-9_]+)?\.cs)$",
     re.IGNORECASE,
 )
 
@@ -210,6 +222,11 @@ JS_DEBUGGER_RE = re.compile(r"(?:^|[;{}()\s])debugger(?=\s*(?:;|$|[}\]]))")
 
 HOST_PATH_POSIX_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-])/(?:Users|home)/([^/\s\"'`|)\\:;,\]]+)/"
+)
+HTTP_URL_PREFIX_RE = re.compile(r"^(?:https?|wss?)://", re.IGNORECASE)
+SUPPRESSION_DIRECTIVE_COMMENT_RE = re.compile(
+    r"^\s*\*?\s*(?:eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|nolint\b)",
+    re.IGNORECASE,
 )
 HOST_PATH_WIN_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-])[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)([^/\\\s\"'`|):;,\]]+)(?:\\\\|\\|/)",
@@ -330,6 +347,14 @@ def _is_js_ts_path(path: str) -> bool:
 
 def _is_go_path(path: str) -> bool:
     return Path(path).suffix.lower() in GO_EXTENSIONS
+
+
+def _is_cs_path(path: str) -> bool:
+    return _cs.is_cs_path(path)
+
+
+def _is_sql_path(path: str) -> bool:
+    return _sql.is_sql_path(path)
 
 
 def _is_markdown_path(path: str) -> bool:
@@ -1454,37 +1479,69 @@ def _py_suppression_issues(comment_text: str) -> List[str]:
     return issues
 
 
-def _js_ts_suppression_issues(comment_body: str) -> List[str]:
-    issues: List[str] = []
+def _eslint_suppression_issues(
+    directive: str,
+    rest: str,
+    *,
+    has_preceding_rationale: bool = False,
+) -> List[str]:
+    sep_m = re.match(r"^(.*?)\s+--(?:\s+(.*))?$", rest)
+    if not sep_m:
+        if directive == "eslint-disable-next-line" and has_preceding_rationale and rest:
+            rules = [r for r in re.split(r"[,\s]+", rest) if r]
+            if rules and all(ESLINT_RULE_RE.match(r) for r in rules):
+                return []
+        return [f"bare '{directive}' without specific rule name(s) and '-- <reason>'"]
+    rules = [r for r in re.split(r"[,\s]+", sep_m.group(1).strip()) if r]
+    reason_part = (sep_m.group(2) or "").strip()
+    if (
+        not rules
+        or not all(ESLINT_RULE_RE.match(r) for r in rules)
+        or not re.search(r"[A-Za-z0-9]{2,}", reason_part)
+    ):
+        return [f"unjustified '{directive}' (requires specific rule name(s) and '-- <reason>')"]
+    return []
+
+
+def _js_ts_suppression_issues(
+    comment_body: str,
+    *,
+    has_preceding_rationale: bool = False,
+) -> List[str]:
     if re.match(r"^\s*\*?\s*@ts-ignore\b", comment_body):
-        issues.append("'@ts-ignore' suppression (use '@ts-expect-error -- <reason>' instead)")
-        return issues
+        return ["'@ts-ignore' suppression (use '@ts-expect-error -- <reason>' instead)"]
 
     te = re.match(r"^\s*\*?\s*@ts-expect-error\b(.*)$", comment_body)
     if te:
         reason = re.sub(r"^[\s:\-\u2014]+", "", te.group(1)).strip()
-        if not re.search(r"[A-Za-z0-9]{2,}", reason):
-            issues.append("bare '@ts-expect-error' without a trailing explanation")
-        return issues
+        if not re.search(r"[A-Za-z0-9]{2,}", reason) and not has_preceding_rationale:
+            return ["bare '@ts-expect-error' without a trailing explanation"]
+        return []
 
     es = re.match(r"^\s*\*?\s*(eslint-disable(?:-next-line|-line)?)\b(.*)$", comment_body)
     if es:
-        directive = es.group(1)
-        rest = es.group(2).strip()
-        sep_m = re.match(r"^(.*?)\s+--(?:\s+(.*))?$", rest)
-        if not sep_m:
-            issues.append(f"bare '{directive}' without specific rule name(s) and '-- <reason>'")
-            return issues
-        rules_part = sep_m.group(1).strip()
-        reason_part = (sep_m.group(2) or "").strip()
-        rules = [r for r in re.split(r"[,\s]+", rules_part) if r]
-        if (
-            not rules
-            or not all(ESLINT_RULE_RE.match(r) for r in rules)
-            or not re.search(r"[A-Za-z0-9]{2,}", reason_part)
-        ):
-            issues.append(f"unjustified '{directive}' (requires specific rule name(s) and '-- <reason>')")
-    return issues
+        return _eslint_suppression_issues(
+            es.group(1), es.group(2).strip(), has_preceding_rationale=has_preceding_rationale
+        )
+    return []
+
+
+def _has_preceding_rationale_comment(
+    comments_by_line: Dict[int, List[str]],
+    code_only: Sequence[str],
+    lineno: int,
+) -> bool:
+    """Return True if the line immediately before `lineno` is a pure explanatory comment."""
+    prev = lineno - 1
+    if prev < 1 or prev > len(code_only) or code_only[prev - 1].strip():
+        return False
+    prev_comments = comments_by_line.get(prev)
+    if not prev_comments:
+        return False
+    joined = " ".join(c.strip() for c in prev_comments).strip()
+    if not joined or SUPPRESSION_DIRECTIVE_COMMENT_RE.match(joined):
+        return False
+    return bool(re.search(r"[A-Za-z]{2,}", joined))
 
 
 def _go_suppression_issues(comment_body: str) -> List[str]:
@@ -1516,10 +1573,26 @@ def _is_real_host_username(user: str) -> bool:
     return bool(REAL_USERNAME_RE.match(cleaned))
 
 
+def _is_url_or_hash_route(line: str, start: int) -> bool:
+    """Return True when a POSIX /home/... or /Users/... match sits inside a URL or SPA hash route."""
+    if start >= 2 and line[start - 2 : start] == "#!" and line[: start - 2].strip():
+        return True
+    if start >= 1 and line[start - 1] == "#":
+        before_hash = line[: start - 1]
+        if before_hash and before_hash[-1] in "\"'`(/=":
+            return True
+    token_start = start
+    while token_start > 0 and line[token_start - 1] not in " \t\"'`()<>|,;":
+        token_start -= 1
+    return bool(HTTP_URL_PREFIX_RE.match(line[token_start:start]))
+
+
 def _find_host_path_matches(line: str) -> List[str]:
     matches: List[str] = []
     for regex in (HOST_PATH_POSIX_RE, HOST_PATH_WIN_RE):
         for m in regex.finditer(line):
+            if regex is HOST_PATH_POSIX_RE and _is_url_or_hash_route(line, m.start()):
+                continue
             if _is_real_host_username(m.group(1)):
                 matches.append(m.group(0))
     return matches
@@ -1799,6 +1872,22 @@ def check_test_skips_in_source(
                     remediation="Fix the underlying failure instead of skipping tests, or pass --allow-test-skip if explicitly authorized.",
                 )
             )
+        return errors
+
+    if _is_cs_path(rel_path):
+        for lineno, label in _cs.find_cs_test_skips(source):
+            if added_lines is not None and lineno not in added_lines:
+                continue
+            errors.append(
+                _finding(
+                    code="DIFF-TEST-SKIP",
+                    severity="error",
+                    file=rel_path,
+                    line=lineno,
+                    message=f"{rel_path}:{lineno} adds C# test-skip/waiver marker '{label}'.",
+                    remediation="Fix the underlying failure instead of skipping tests, or pass --allow-test-skip if explicitly authorized.",
+                )
+            )
     return errors
 
 
@@ -1839,11 +1928,15 @@ def check_suppressions_in_source(
         return errors
 
     if _is_js_ts_path(rel_path):
-        _, comments = _scan_c_like_lines(source.splitlines())
+        code_only, comments = _scan_c_like_lines(source.splitlines())
+        comments_by_line: Dict[int, List[str]] = {}
+        for ln, body in comments:
+            comments_by_line.setdefault(ln, []).append(body)
         for lineno, comment_body in comments:
             if added_lines is not None and lineno not in added_lines:
                 continue
-            for issue in _js_ts_suppression_issues(comment_body):
+            preceding = _has_preceding_rationale_comment(comments_by_line, code_only, lineno)
+            for issue in _js_ts_suppression_issues(comment_body, has_preceding_rationale=preceding):
                 errors.append(
                     _finding(
                         code="DIFF-SUPPRESSION",
@@ -1872,6 +1965,22 @@ def check_suppressions_in_source(
                         remediation="Fix the linter finding or scope with '//nolint:<linter> // <reason>'.",
                     )
                 )
+        return errors
+
+    if _is_cs_path(rel_path):
+        for lineno, issue in _cs.find_cs_suppressions(source):
+            if added_lines is not None and lineno not in added_lines:
+                continue
+            errors.append(
+                _finding(
+                    code="DIFF-SUPPRESSION",
+                    severity="error",
+                    file=rel_path,
+                    line=lineno,
+                    message=f"{rel_path}:{lineno} adds {issue}.",
+                    remediation="Fix the analyzer/compiler warning, or scope '#pragma warning disable <ID>' with a reason comment or '[SuppressMessage(..., Justification = \"...\")]'.",
+                )
+            )
     return errors
 
 
@@ -1957,6 +2066,52 @@ def check_silent_catches_in_source(
                     remediation="Handle, log, or rethrow the caught error instead of leaving an empty catch block.",
                 )
             )
+        return errors
+
+    if _is_cs_path(rel_path):
+        code_only, _ = _cs.scan_cs_lines(source.splitlines())
+        for catch_lineno, close_lineno in _cs.find_cs_silent_catches(code_only):
+            if added_lines is not None and (
+                catch_lineno not in added_lines and close_lineno not in added_lines
+            ):
+                continue
+            report_line = (
+                catch_lineno
+                if (added_lines is None or catch_lineno in added_lines)
+                else close_lineno
+            )
+            errors.append(
+                _finding(
+                    code="DIFF-SILENT-CATCH",
+                    severity="error",
+                    file=rel_path,
+                    line=report_line,
+                    message=f"{rel_path}:{report_line} adds an empty broad C# catch block.",
+                    remediation="Catch a specific expected exception or log/rethrow instead of leaving an empty broad catch block.",
+                )
+            )
+        return errors
+
+    if _is_sql_path(rel_path):
+        code_only, _ = _sql.scan_sql_lines(source.splitlines())
+        for catch_lineno, close_lineno in _sql.find_sql_silent_catches(code_only):
+            if added_lines is not None and not any(catch_lineno <= ln <= close_lineno for ln in added_lines):
+                continue
+            report_line = (
+                catch_lineno
+                if (added_lines is None or catch_lineno in added_lines)
+                else min(ln for ln in added_lines if catch_lineno <= ln <= close_lineno)
+            )
+            errors.append(
+                _finding(
+                    code="DIFF-SILENT-CATCH",
+                    severity="error",
+                    file=rel_path,
+                    line=report_line,
+                    message=f"{rel_path}:{report_line} swallows errors via a silent SQL broad exception handler.",
+                    remediation="Handle a specific SQLSTATE condition or RAISE/log the error instead of silently ignoring WHEN OTHERS.",
+                )
+            )
     return errors
 
 
@@ -2024,6 +2179,40 @@ def check_debug_leftovers_in_source(
                         remediation="Remove interactive 'debugger;' statements before committing.",
                     )
                 )
+        return errors
+
+    if _is_cs_path(rel_path):
+        code_only, _ = _cs.scan_cs_lines(source.splitlines())
+        for lineno, label in _cs.find_cs_debug_leftovers(code_only):
+            if added_lines is not None and lineno not in added_lines:
+                continue
+            errors.append(
+                _finding(
+                    code="DIFF-DEBUG-LEFTOVER",
+                    severity="error",
+                    file=rel_path,
+                    line=lineno,
+                    message=f"{rel_path}:{lineno} leaves C# debug call '{label}' in code.",
+                    remediation="Remove interactive Debugger.Break()/Launch() statements before committing.",
+                )
+            )
+        return errors
+
+    if _is_sql_path(rel_path):
+        code_only, _ = _sql.scan_sql_lines(source.splitlines())
+        for lineno, label in _sql.find_sql_debug_leftovers(code_only):
+            if added_lines is not None and lineno not in added_lines:
+                continue
+            errors.append(
+                _finding(
+                    code="DIFF-DEBUG-LEFTOVER",
+                    severity="error",
+                    file=rel_path,
+                    line=lineno,
+                    message=f"{rel_path}:{lineno} leaves SQL debug statement '{label}' in code.",
+                    remediation="Remove leftover RAISE DEBUG statements before committing.",
+                )
+            )
     return errors
 
 
@@ -2235,6 +2424,24 @@ def _hunk_pass_is_non_function_block(
     return False
 
 
+def _scan_non_py_stub_lines(
+    path: str,
+    lines: Sequence[str],
+) -> Tuple[Optional[List[str]], Optional[Set[int]], Set[int]]:
+    """Scan non-Python code lines returning (code_only, todo_lines, extra_not_impl_lines)."""
+    if _is_js_ts_path(path) or _is_go_path(path):
+        code_only, comments = _scan_c_like_lines(lines)
+        return code_only, {ln for ln, body in comments if C_COMMENT_TODO_RE.search(body)}, set()
+    if _is_cs_path(path):
+        code_only, comments = _cs.scan_cs_lines(lines)
+        return code_only, {ln for ln, body in comments if C_COMMENT_TODO_RE.search(body)}, set()
+    if _is_sql_path(path):
+        code_only, comments = _sql.scan_sql_lines(lines)
+        not_impl = {ln for ln, _ in _sql.find_sql_not_implemented(lines, code_only)}
+        return code_only, _sql.find_sql_todo_lines(comments), not_impl
+    return None, None, set()
+
+
 def _check_code_stubs_in_hunks(
     file_entry: Dict[str, Any],
     repo_root: Optional[Path],
@@ -2245,11 +2452,12 @@ def _check_code_stubs_in_hunks(
         return
 
     is_python = Path(path).suffix.lower() == ".py"
-    is_c_like = _is_js_ts_path(path) or _is_go_path(path)
+    has_scanner = _is_js_ts_path(path) or _is_go_path(path) or _is_cs_path(path) or _is_sql_path(path)
     ast_info: Optional[Tuple[Set[int], Set[int], Set[int]]] = None
     py_todo_lines: Optional[Set[int]] = None
     c_like_todo_lines: Optional[Set[int]] = None
     c_like_code_lines: Optional[List[str]] = None
+    extra_not_impl_lines: Set[int] = set()
     if repo_root is not None:
         disk_path = repo_root / path
         if disk_path.is_file():
@@ -2257,11 +2465,10 @@ def _check_code_stubs_in_hunks(
             if is_python:
                 ast_info = _python_ast_stub_lines(disk_source)
                 py_todo_lines = _python_comment_todo_lines(disk_source)
-            elif is_c_like:
-                c_like_code_lines, c_comments = _scan_c_like_lines(disk_source.splitlines())
-                c_like_todo_lines = {
-                    ln for ln, body in c_comments if C_COMMENT_TODO_RE.search(body)
-                }
+            elif has_scanner:
+                c_like_code_lines, c_like_todo_lines, extra_not_impl_lines = _scan_non_py_stub_lines(
+                    path, disk_source.splitlines()
+                )
 
     for hunk in file_entry["hunks"]:
         hlines = hunk["lines"]
@@ -2269,6 +2476,7 @@ def _check_code_stubs_in_hunks(
         hunk_py_code: Optional[Dict[int, str]] = None
         hunk_c_todo: Optional[Set[int]] = None
         hunk_c_code: Optional[Dict[int, str]] = None
+        hunk_extra_not_impl: Set[int] = set()
 
         if is_python and (py_todo_lines is None or ast_info is None):
             visible_indices = [i for i, (k, _, _) in enumerate(hlines) if k != "-"]
@@ -2285,19 +2493,17 @@ def _check_code_stubs_in_hunks(
                     visible_indices[i]: py_code_only[i]
                     for i in range(len(visible_indices))
                 }
-        elif is_c_like and c_like_todo_lines is None:
+        elif has_scanner and c_like_todo_lines is None:
             visible_indices = [i for i, (k, _, _) in enumerate(hlines) if k != "-"]
             visible_texts = [hlines[i][2] for i in visible_indices]
-            c_code_only, c_comments = _scan_c_like_lines(visible_texts)
-            hunk_c_todo = {
-                visible_indices[ln - 1]
-                for ln, body in c_comments
-                if C_COMMENT_TODO_RE.search(body)
-            }
-            hunk_c_code = {
-                visible_indices[i]: c_code_only[i]
-                for i in range(len(visible_indices))
-            }
+            c_code_only, c_todos, c_not_impl = _scan_non_py_stub_lines(path, visible_texts)
+            hunk_c_todo = {visible_indices[ln - 1] for ln in (c_todos or ())}
+            hunk_extra_not_impl = {visible_indices[ln - 1] for ln in c_not_impl}
+            if c_code_only is not None:
+                hunk_c_code = {
+                    visible_indices[i]: c_code_only[i]
+                    for i in range(len(visible_indices))
+                }
 
         for idx, (kind, lineno, text) in enumerate(hlines):
             if kind != "+":
@@ -2384,14 +2590,18 @@ def _check_code_stubs_in_hunks(
                     code_text = hunk_c_code.get(idx, text)
                 else:
                     code_text = text
-                if NOT_IMPL_RE.search(code_text):
+                if (
+                    NOT_IMPL_RE.search(code_text)
+                    or lineno in extra_not_impl_lines
+                    or idx in hunk_extra_not_impl
+                ):
                     errors.append(
                         _finding(
                             code="DIFF-STUB-NOT-IMPLEMENTED",
                             severity="error",
                             file=path,
                             line=lineno,
-                            message=f"{path}:{lineno} adds NotImplementedError placeholder.",
+                            message=f"{path}:{lineno} adds a not-implemented placeholder.",
                             remediation="Implement the missing logic instead of shipping a placeholder.",
                         )
                     )
@@ -2458,17 +2668,14 @@ def _check_code_stubs_in_file(rel_path: str, text: str, errors: List[Dict[str, A
     if not _is_code_path(rel_path):
         return
     is_python = Path(rel_path).suffix.lower() == ".py"
-    is_c_like = _is_js_ts_path(rel_path) or _is_go_path(rel_path)
     ast_info = _python_ast_stub_lines(text) if is_python else None
     py_todo_lines = _python_comment_todo_lines(text) if is_python else None
     lines = text.splitlines()
     c_like_code_lines: Optional[List[str]] = None
     c_like_todo_lines: Optional[Set[int]] = None
-    if is_c_like:
-        c_like_code_lines, c_comments = _scan_c_like_lines(lines)
-        c_like_todo_lines = {
-            ln for ln, body in c_comments if C_COMMENT_TODO_RE.search(body)
-        }
+    extra_not_impl_lines: Set[int] = set()
+    if not is_python:
+        c_like_code_lines, c_like_todo_lines, extra_not_impl_lines = _scan_non_py_stub_lines(rel_path, lines)
 
     for lineno, line in enumerate(lines, start=1):
         if py_todo_lines is not None:
@@ -2518,14 +2725,14 @@ def _check_code_stubs_in_file(rel_path: str, text: str, errors: List[Dict[str, A
                 if c_like_code_lines is not None and 1 <= lineno <= len(c_like_code_lines)
                 else line
             )
-            if NOT_IMPL_RE.search(code_line):
+            if NOT_IMPL_RE.search(code_line) or lineno in extra_not_impl_lines:
                 errors.append(
                     _finding(
                         code="DIFF-STUB-NOT-IMPLEMENTED",
                         severity="error",
                         file=rel_path,
                         line=lineno,
-                        message=f"{rel_path}:{lineno} contains NotImplementedError placeholder.",
+                        message=f"{rel_path}:{lineno} contains a not-implemented placeholder.",
                         remediation="Implement the missing logic instead of shipping a placeholder.",
                     )
                 )

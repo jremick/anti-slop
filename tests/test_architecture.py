@@ -627,6 +627,29 @@ class ArchitectureIntegrationTests(unittest.TestCase):
         self.assertFalse(strict_data["ok"])
         self.assertTrue(expected_arch.issubset(_codes(strict_data["errors"])), msg=strict_data["errors"])
 
+    def test_csharp_boundary_scatter_detected_and_obj_bin_ignored(self) -> None:
+        def _put(rel: str, text: str) -> None:
+            p = self.root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+
+        _put("src/Alpha.cs", 'class A { string u = Environment.GetEnvironmentVariable("TENANT_URL") ?? ""; }\n')
+        _put("src/Beta.cs", 'class B { string u = System.Environment.GetEnvironmentVariable("TENANT_URL") ?? ""; }\n')
+        gamma = 'class C { string u = Environment.GetEnvironmentVariable("TENANT_URL") ?? ""; }\n'
+        _put("src/Gamma.cs", gamma)
+        # Generated obj/ and bin/ copies must never inflate module counts.
+        _put("src/obj/Debug/Gen.cs", 'class G { string u = Environment.GetEnvironmentVariable("OTHER_URL") ?? ""; }\n')
+        _put("src/bin/Debug/Out.cs", 'class O { string u = Environment.GetEnvironmentVariable("OTHER_URL") ?? ""; }\n')
+        other = 'class D { string u = Environment.GetEnvironmentVariable("OTHER_URL") ?? ""; }\n'
+        _put("src/Delta.cs", other)
+
+        findings = architecture.check_boundary_scatter(
+            {"src/Gamma.cs": (gamma, {1}), "src/Delta.cs": (other, {1})},
+            repo_root=self.root,
+        )
+        keys = [f["meta"]["env_key"] for f in findings]
+        self.assertEqual(keys, ["TENANT_URL"])
+
 
 if __name__ == "__main__":
     unittest.main()
