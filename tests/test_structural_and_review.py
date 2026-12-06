@@ -1226,6 +1226,107 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
         )
         self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/p.sql", pg_nested)), {"STRUCT-SILENT-FALLBACK"})
 
+    def test_csharp_and_sql_structural_review_hardening(self) -> None:
+        # 1. FakeItEasy over-mocking caught; CollectionAssert/StringAssert/ClassicAssert,
+        # [ExpectedException] above [TestMethod], commented/string tautologies pass; multi-line InlineData caught.
+        cs_tests = (
+            "public sealed class HardenedTests\n{\n"
+            "    [Fact]\n    public void FakeItEasyOverMocked()\n    {\n"
+            "        var a = A.Fake<IA>(); var b = A.Fake<IB>(); var c = A.Fake<IC>();\n"
+            "        Run(a, b, c);\n"
+            "        A.CallTo(() => a.Go()).MustHaveHappened();\n"
+            "    }\n"
+            "    [TestMethod]\n    public void MstestAssertionsOk()\n    {\n"
+            "        CollectionAssert.AreEqual(a, b);\n        StringAssert.Contains(s, \"x\");\n"
+            "    }\n"
+            "    [Test]\n    public void NunitClassicOk() { ClassicAssert.AreEqual(1, x); }\n"
+            "    [ExpectedException(typeof(ArgumentException))]\n    [TestMethod]\n"
+            "    public void ExpectedAboveOk() { Parse(null); }\n"
+            "    [Fact]\n    public void StringAndCommentNotTautology()\n    {\n"
+            "        // Assert.True(true);\n"
+            "        Assert.Equal(\"Assert.True(true)\", Format());\n"
+            "    }\n"
+            "    [Theory]\n    [InlineData(\n        \"abc\"\n    )]\n"
+            "    public void MultilineInlineNoAssert(string s)\n    {\n        var n = s.Length;\n    }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("MyApp.Tests/HardenedTests.cs", cs_tests)
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["over_mocked", "assertion_free"])
+
+        # 2. C# & SQL silent-fallback comment/same-line FP protections + dialect-accurate wording.
+        cs_ok_sf = (
+            "public class S {\n"
+            "    public int A() { try { return 0; } catch (Exception ex) { Handle(ex); } return 1; }\n"
+            "    public int B() {\n"
+            "        try { return Work(); }\n"
+            "        catch (Exception ex) {\n"
+            "            Handle(ex); // never return 0;\n"
+            "        }\n"
+            "        return 1;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("src/S.cs", cs_ok_sf), [])
+
+        sql_ok_sf = (
+            "BEGIN RETURN 0; EXCEPTION WHEN OTHERS THEN v_err := SQLERRM; END;\n"
+            "BEGIN CATCH\n  SET @handled = 1; -- do not RETURN 0;\nEND CATCH\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("db/ok.sql", sql_ok_sf), [])
+
+        tsql_sf = structural.check_silent_fallbacks_in_source("db/c.sql", "BEGIN CATCH\n  RETURN 0\nEND CATCH\n")
+        self.assertEqual(len(tsql_sf), 1)
+        self.assertIn("BEGIN CATCH", tsql_sf[0]["message"])
+
+        # 3. SQL quoted/backticked identifiers preserved: routine names accurate, different tables don't FP,
+        # backticked real duplicates caught, and quoted-vs-unquoted same routine deduplicated.
+        mysql_big = (
+            "CREATE PROCEDURE `db`.`my_big_proc`()\nBEGIN\n"
+            + "\n".join(f"  IF x = {i} THEN SET y = {i}; END IF;" for i in range(15))
+            + "\nEND;\n"
+        )
+        god_mysql = structural.check_god_growth_in_source("db/m.sql", mysql_big, max_file_lines=0)
+        self.assertEqual(god_mysql[0]["meta"]["function"], "db.my_big_proc")
+
+        distinct_users = (
+            "CREATE PROCEDURE `sync_users`()\nBEGIN\n"
+            + "\n".join(f"  UPDATE `users` SET `col_user_{i}` = TRIM(`col_user_{i}`), `updated_at` = NOW() WHERE `user_id` = {i};" for i in range(7))
+            + "\nEND;\n"
+        )
+        distinct_invoices = (
+            "CREATE PROCEDURE `sync_invoices`()\nBEGIN\n"
+            + "\n".join(f"  UPDATE `invoices` SET `col_inv_{i}` = TRIM(`col_inv_{i}`), `billed_at` = NOW() WHERE `invoice_id` = {i};" for i in range(7))
+            + "\nEND;\n"
+        )
+        dup_invoices = distinct_users.replace("`sync_users`", "`sync_users_copy`")
+        self.assertEqual(structural.check_duplicate_blocks({"m/u.sql": (distinct_users, None), "m/i.sql": (distinct_invoices, None)}), [])
+        self.assertEqual(_codes(structural.check_duplicate_blocks({"m/u.sql": (distinct_users, None), "m/c.sql": (dup_invoices, None)})), {"STRUCT-DUPLICATE-BLOCK"})
+
+        quoted_redef = distinct_users.replace("`sync_users`", '"sync_users"')
+        self.assertEqual(structural.check_duplicate_blocks({"m/u1.sql": (distinct_users, None), "m/u2.sql": (quoted_redef, None)}), [])
+
+        # 4. T-SQL CASE..END inside procedure, `-- $$` comment inside PL/pgSQL, and ALTER OWNER TO do not truncate/steal routines.
+        tsql_case = (
+            "CREATE PROC dbo.CaseProc AS\nBEGIN\n"
+            "  SELECT CASE WHEN a = 1 THEN 'x' ELSE 'y' END FROM t;\n"
+            + "\n".join(f"  IF @x = {i} SET @y = {i};" for i in range(15))
+            + "\nEND\nGO\n"
+        )
+        god_case = structural.check_god_growth_in_source("db/case.sql", tsql_case, max_file_lines=0)
+        self.assertEqual(_codes(god_case), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god_case[0]["meta"]["function"], "dbo.CaseProc")
+
+        pg_comment_dollar = (
+            "ALTER FUNCTION app.old_fn(int) OWNER TO app_role;\n"
+            "CREATE FUNCTION app.real_fn() RETURNS void LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  -- avoid nested $$ tags here\n"
+            + "\n".join(f"  IF x = {i} THEN PERFORM work({i}); END IF;" for i in range(15))
+            + "\nEND;\n$$;\n"
+        )
+        god_pg = structural.check_god_growth_in_source("db/pg.sql", pg_comment_dollar, max_file_lines=0)
+        self.assertEqual(_codes(god_pg), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god_pg[0]["meta"]["function"], "app.real_fn")
+
 
 if __name__ == "__main__":
     unittest.main()

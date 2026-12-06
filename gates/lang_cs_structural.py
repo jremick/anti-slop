@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 _PKG_PARENT = str(Path(__file__).resolve().parents[1])
 if _PKG_PARENT not in sys.path:
@@ -19,26 +19,28 @@ if _PKG_PARENT not in sys.path:
 from gates import lang_cs as _cs  # noqa: E402
 
 
-CS_TEST_ATTR_RE = re.compile(
-    r"^\s*\[\s*(?:(?:global::)?(?:Xunit(?:\.v3)?|NUnit\.Framework|Microsoft\.VisualStudio\.TestTools\.UnitTesting)\.)?"
-    r"(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|StaFact|StaTheory|SkippableFact|SkippableTheory)(?:Attribute)?\b"
+CS_TEST_ATTR_NAME_RE = re.compile(
+    r"^(?:(?:global::)?(?:Xunit(?:\.v3)?|NUnit\.Framework|Microsoft\.VisualStudio\.TestTools\.UnitTesting)\.)?"
+    r"(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|StaFact|StaTheory|SkippableFact|SkippableTheory)"
+    r"(?:Attribute)?(?:\s*\(|$)"
 )
 CS_ATTR_ASSERT_RE = re.compile(r"\b(?:ExpectedResult\s*=|ExpectedException(?:Attribute)?\b)")
 CS_REAL_ASSERT_RE = re.compile(
-    r"\b(?:Assert\s*\.\s*\w+|Assert[A-Z]\w*\s*\(|Should\w*\s*\(|Expect\w*\s*\(|Throws\w*\s*\("
-    r"|Check[A-Z]\w*\s*\(|Ensure[A-Z]\w*\s*\(|Require[A-Z]\w*\s*\(|Is\s*\.\s*\w+|Must\w*\s*\(|Fail\s*\()"
+    r"\b(?:(?:Collection|String|Classic|File|Directory)?Assert\s*\.\s*\w+|Assert[A-Z]\w*\s*\(|Should\w*\s*\("
+    r"|Expect\w*\s*\(|Throws\w*\s*\(|Check[A-Z]\w*\s*\(|Ensure[A-Z]\w*\s*\(|Require[A-Z]\w*\s*\("
+    r"|Is\s*\.\s*\w+|(?!MustHaveHappened\b)Must\w*\s*\(|Fail\s*\()"
 )
 CS_MOCK_SETUP_RE = re.compile(
     r"\b(?:new\s+Mock\s*<|Mock\s*\.\s*Of\s*<|Substitute\s*\.\s*For\s*<|A\s*\.\s*Fake\s*<)"
 )
 CS_MOCK_VERIFY_RE = re.compile(
-    r"\.\s*(?:Verify(?:Get|Set|All|NoOtherCalls)?\s*\(|Received\s*(?:\([^)]*\))?\s*\.|DidNotReceive\s*\()"
-    r"|\bA\s*\.\s*CallTo\s*\([^)]*\)\s*\.\s*MustHaveHappened"
+    r"\.\s*(?:Verify(?:Get|Set|All|NoOtherCalls)?\s*\(|Received\s*(?:\([^)]*\))?\s*\.|DidNotReceive\s*\(|MustHaveHappened\w*\s*\()"
 )
 CS_TAUTOLOGY_RE = re.compile(
     r"\bAssert\s*\.\s*(?:True\s*\(\s*true\s*\)|False\s*\(\s*false\s*\))"
-    r"|\bAssert\s*\.\s*(?:Equal|Same|StrictEqual)\s*\(\s*(true|false|\d+|\"[^\"]*\"|[A-Za-z_]\w*)\s*,\s*\1\s*\)"
+    r"|\bAssert\s*\.\s*(?:Equal|Same|StrictEqual)\s*\(\s*(true|false|\d+|__STR_[0-9a-f]{8}__|[A-Za-z_]\w*)\s*,\s*\1\s*\)"
 )
+CS_STRING_LIT_RE = re.compile(r'"""[\s\S]*?"""|@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"')
 CS_ENV_FALLBACK_RE = re.compile(
     r'\b(?:(?:global::)?System\.)?Environment\s*\.\s*GetEnvironmentVariable\s*\(\s*"([^"]+)"\s*\)\s*\?\?\s*"([^"]+)"'
 )
@@ -48,10 +50,12 @@ CS_ENV_READ_RE = re.compile(
 CS_LOG_OR_THROW_RE = re.compile(
     r"\b(?:throw\b|Console\s*\.\s*Error|Debug\s*\.\s*Write|Trace\s*\.\s*Write|\w*[Ll]og(?:ger)?\s*\.\s*\w+)"
 )
-CS_LITERAL_RETURN_RE = re.compile(
-    r"\breturn\s+(?:null|false|true|default(?:\([^)]*\))?|-?\d+(?:\.\d+)?[mMfFdDuUlL]*|\"\"|\[\]|string\.Empty"
+CS_NON_STRING_LITERAL_RETURN_RE = re.compile(
+    r"\breturn\s+(?:null|false|true|default(?:\([^)]*\))?|-?\d+(?:\.\d+)?[mMfFdDuUlL]*|\[\]|string\.Empty"
     r"|(?:Array|Enumerable)\.Empty<[^>]+>\s*\(\s*\))\s*;"
 )
+CS_CODE_STRING_RETURN_RE = re.compile(r'\breturn\s+""\s*;')
+CS_RAW_EMPTY_STRING_RETURN_RE = re.compile(r'\breturn\s+(?:@|\$|@\$|\$@)?""\s*;')
 CS_TYPE_DECL_RE = re.compile(r"\b(?:class|struct|record|interface|enum|namespace|delegate)\b")
 CS_METHOD_START_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|internal|static|virtual|override|sealed|async|new|unsafe|extern|partial|readonly)\s+)+"
@@ -104,38 +108,49 @@ def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int) -> Optional[
 
 
 def _extract_cs_test_body(
-    raw_lines: Sequence[str], code_only: Sequence[str], sig_idx: int
+    comment_stripped: Sequence[str], code_only: Sequence[str], sig_idx: int
 ) -> Optional[Tuple[int, str, str]]:
-    """Return `(end_excl, code_body, raw_body)` for a block or expression-bodied C# test."""
+    """Return `(end_excl, code_body, comment_stripped_body)` for a block or expression-bodied C# test."""
     loc = _find_cs_sig_body_start(code_only, sig_idx)
     if loc is not None:
         blk = _cs.extract_brace_block(code_only, loc[0], loc[1])
         if blk is None:
             return None
-        return blk[1], "\n".join(blk[2]), "\n".join(raw_lines[blk[0] : blk[1]])
+        return blk[1], "\n".join(blk[2]), "\n".join(comment_stripped[blk[0] : blk[1]])
     # Check expression-bodied test: `public void Foo() => ...;`
     pdepth = 0
     for j in range(sig_idx, min(len(code_only), sig_idx + 12)):
         cur = code_only[j]
         pdepth += cur.count("(") - cur.count(")")
         if pdepth <= 0 and "=>" in cur:
-            arrow = cur.find("=>")
+            arrow_c = cur.find("=>")
+            arrow_r = comment_stripped[j].find("=>")
             end = j
             while end < len(code_only) and ";" not in code_only[end]:
                 end += 1
             if end >= len(code_only):
                 return None
-            code_part = "\n".join([cur[arrow + 2 :]] + list(code_only[j + 1 : end + 1]))
-            raw_part = "\n".join([raw_lines[j][arrow + 2 :]] + list(raw_lines[j + 1 : end + 1]))
+            code_part = "\n".join([cur[arrow_c + 2 :]] + list(code_only[j + 1 : end + 1]))
+            raw_head = comment_stripped[j][arrow_r + 2 :] if arrow_r != -1 else ""
+            raw_part = "\n".join([raw_head] + list(comment_stripped[j + 1 : end + 1]))
             return end + 1, code_part, raw_part
     return None
 
 
-def _classify_cs_test_body(code_body: str, raw_body: str, attr_assert: bool) -> Optional[str]:
+def _mask_strings_by_hash(text: str) -> str:
+    """Replace C# string literals with deterministic value hashes so literal contents cannot false-match."""
+    def _repl(match: re.Match[str]) -> str:
+        digest = hashlib.sha256(match.group(0).encode("utf-8")).hexdigest()[:8]
+        return f"__STR_{digest}__"
+
+    return CS_STRING_LIT_RE.sub(_repl, text)
+
+
+def _classify_cs_test_body(code_body: str, comment_stripped_body: str, attr_assert: bool) -> Optional[str]:
     real_asserts = len(CS_REAL_ASSERT_RE.findall(code_body))
     mock_verifies = len(CS_MOCK_VERIFY_RE.findall(code_body))
     mocks = len(CS_MOCK_SETUP_RE.findall(code_body))
-    tauts = len(CS_TAUTOLOGY_RE.findall(raw_body))
+    tauts = len(CS_TAUTOLOGY_RE.findall(_mask_strings_by_hash(comment_stripped_body)))
     if tauts > 0 and tauts >= real_asserts + mock_verifies:
         return "tautological"
     if real_asserts == 0 and not attr_assert and mocks >= 3:
@@ -145,35 +160,88 @@ def _classify_cs_test_body(code_body: str, raw_body: str, attr_assert: bool) -> 
     return None
 
 
+def _skip_attr_block_bounds(code_only: Sequence[str], start_ln: int, end_ln: int) -> Tuple[int, int]:
+    """Expand `(start_ln, end_ln)` (1-based) to cover all contiguous `[...]` attribute lists on the method."""
+    n = len(code_only)
+    top_idx = start_ln - 1
+    up_depth = 0
+    while top_idx > 0:
+        prev = code_only[top_idx - 1].strip()
+        if up_depth > 0:
+            up_depth += prev.count("]") - prev.count("[")
+            top_idx -= 1
+            continue
+        if not prev:
+            top_idx -= 1
+            continue
+        if prev.endswith("]") or prev.startswith("["):
+            up_depth = max(0, prev.count("]") - prev.count("["))
+            top_idx -= 1
+            continue
+        break
+    bot_idx = end_ln
+    bracket_depth = 0
+    while bot_idx < n:
+        stripped = code_only[bot_idx].strip()
+        if bracket_depth > 0:
+            bracket_depth += stripped.count("[") - stripped.count("]")
+            bot_idx += 1
+            continue
+        if not stripped:
+            bot_idx += 1
+            continue
+        if stripped.startswith("["):
+            bracket_depth = max(0, stripped.count("[") - stripped.count("]"))
+            bot_idx += 1
+            continue
+        break
+    return top_idx, bot_idx
+
+
 def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
     """Return [(start_ln, end_ln, kind)] for assertion-free, tautological, or over-mocked C# tests."""
     raw_lines = source.splitlines()
     code_only, _ = _cs.scan_cs_lines(raw_lines)
+    comment_stripped = _cs.strip_cs_comments(raw_lines)
     n = len(code_only)
     findings: List[Tuple[int, int, str]] = []
-    i = 0
-    while i < n:
-        if not CS_TEST_ATTR_RE.match(code_only[i]):
-            i += 1
+    seen_sigs: Set[int] = set()
+    for s_ln, e_ln, attr_code, _ in _cs.iter_cs_attributes(code_only, comment_stripped):
+        if not CS_TEST_ATTR_NAME_RE.match(attr_code):
             continue
-        attr_start = i
-        sig_idx = i + 1
-        while sig_idx < n and (not code_only[sig_idx].strip() or code_only[sig_idx].lstrip().startswith("[")):
-            sig_idx += 1
-        if sig_idx >= n or "(" not in code_only[sig_idx]:
-            i = sig_idx + 1
+        top_idx, sig_idx = _skip_attr_block_bounds(code_only, s_ln, e_ln)
+        if sig_idx >= n or sig_idx in seen_sigs or "(" not in code_only[sig_idx]:
             continue
-        attr_text = "\n".join(raw_lines[attr_start:sig_idx])
-        extracted = _extract_cs_test_body(raw_lines, code_only, sig_idx)
+        seen_sigs.add(sig_idx)
+        attr_text = "\n".join(comment_stripped[top_idx:sig_idx])
+        extracted = _extract_cs_test_body(comment_stripped, code_only, sig_idx)
         if extracted is None:
-            i = sig_idx + 1
             continue
-        end_excl, code_body, raw_body = extracted
-        kind = _classify_cs_test_body(code_body, raw_body, bool(CS_ATTR_ASSERT_RE.search(attr_text)))
+        end_excl, code_body, stripped_body = extracted
+        kind = _classify_cs_test_body(code_body, stripped_body, bool(CS_ATTR_ASSERT_RE.search(attr_text)))
         if kind is not None:
             findings.append((sig_idx + 1, end_excl, kind))
-        i = max(end_excl, i + 1)
     return findings
+
+
+def _cs_catch_returns_literal(
+    body: Sequence[str],
+    comment_stripped: Sequence[str],
+    open_ln: int,
+    close_ln: int,
+) -> bool:
+    joined_code = " ".join(body)
+    if CS_NON_STRING_LITERAL_RETURN_RE.search(joined_code):
+        return True
+    if not CS_CODE_STRING_RETURN_RE.search(joined_code):
+        return False
+    # Code-only blanked string literals to `""`; verify the comment-stripped catch span actually returns `""`.
+    span_lines = list(comment_stripped[open_ln - 1 : min(close_ln, len(comment_stripped))])
+    if span_lines and open_ln == close_ln:
+        cpos = span_lines[0].rfind("catch")
+        if cpos != -1:
+            span_lines[0] = span_lines[0][cpos:]
+    return bool(CS_RAW_EMPTY_STRING_RETURN_RE.search(" ".join(span_lines)))
 
 
 def find_cs_silent_fallbacks(
@@ -182,9 +250,10 @@ def find_cs_silent_fallbacks(
     """Return [(start_ln, end_ln, message_detail, meta)] for C# silent fallbacks."""
     raw_lines = source.splitlines()
     code_only, _ = _cs.scan_cs_lines(raw_lines)
+    comment_stripped = _cs.strip_cs_comments(raw_lines)
     hits: List[Tuple[int, int, str, Dict[str, Any]]] = []
     if not is_test:
-        for idx, line in enumerate(raw_lines):
+        for idx, line in enumerate(comment_stripped):
             if "GetEnvironmentVariable" not in code_only[idx]:
                 continue
             for em in CS_ENV_FALLBACK_RE.finditer(line):
@@ -194,17 +263,12 @@ def find_cs_silent_fallbacks(
                         f"supplies a hardcoded fallback string for sensitive env var '{em.group(1)}'.",
                         {"kind": "sensitive_env_default", "env_key": em.group(1)},
                     ))
-    for start_ln, end_ln, body in _cs.find_cs_broad_catches(code_only):
+    for catch_ln, open_ln, _, close_ln, _, body in _cs.find_cs_broad_catches(code_only):
         if not body or len(body) > 2 or CS_LOG_OR_THROW_RE.search(" ".join(body)):
             continue
-        raw_span = " ".join(
-            raw_lines[ln - 1]
-            for ln in range(start_ln, min(end_ln, len(raw_lines)) + 1)
-            if code_only[ln - 1].strip()
-        )
-        if CS_LITERAL_RETURN_RE.search(raw_span):
+        if _cs_catch_returns_literal(body, comment_stripped, open_ln, close_ln):
             hits.append((
-                start_ln, end_ln,
+                catch_ln, close_ln,
                 "C# broad catch block silently returns a fallback default without logging or rethrowing.",
                 {"kind": "cs_catch_fallback"},
             ))
@@ -241,6 +305,9 @@ def find_cs_methods(code_only: Sequence[str]) -> List[Tuple[str, int, int, int, 
     i = 0
     while i < n:
         line = code_only[i]
+        if "(" not in line:
+            i += 1
+            continue
         m = CS_METHOD_START_RE.match(line)
         if not m or m.group(1) in CS_NON_METHOD_KEYWORDS or CS_TYPE_DECL_RE.search(line[: m.start(1)]):
             i += 1
@@ -259,7 +326,7 @@ def find_cs_methods(code_only: Sequence[str]) -> List[Tuple[str, int, int, int, 
 
 
 def extract_cs_pure_comment_groups(source: str) -> List[List[Tuple[int, str]]]:
-    """Return contiguous pure non-XML-doc `//` comment line groups in C#."""
+    """Return contiguous pure non-XML-doc comment line groups (`//` or block comments) in C#."""
     code_only, comments = _cs.scan_cs_lines(source.splitlines())
     by_line: Dict[int, str] = {}
     for ln, body in comments:
@@ -287,10 +354,11 @@ def extract_cs_env_reads(source: str) -> Dict[str, List[int]]:
     """Return {env_key: [lineno, ...]} for Environment.GetEnvironmentVariable reads in C#."""
     raw_lines = source.splitlines()
     code_only, _ = _cs.scan_cs_lines(raw_lines)
+    comment_stripped = _cs.strip_cs_comments(raw_lines)
     reads: Dict[str, List[int]] = {}
-    for idx, raw in enumerate(raw_lines):
+    for idx, line in enumerate(comment_stripped):
         if "GetEnvironmentVariable" in code_only[idx]:
-            for m in CS_ENV_READ_RE.finditer(raw):
+            for m in CS_ENV_READ_RE.finditer(line):
                 if m.group(1).strip():
                     reads.setdefault(m.group(1).strip(), []).append(idx + 1)
     return reads

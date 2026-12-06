@@ -68,7 +68,6 @@ EXCLUDED_SCAN_DIRS = frozenset({
     "node_modules",
     "dist",
     "build",
-    "bin",
     "obj",
     ".mypy_cache",
     ".pytest_cache",
@@ -314,6 +313,8 @@ def _iter_repo_code_files(
         if skip_benchmark_sources and len(rel_parts) >= 2 and rel_parts[:2] == ("benchmarks", "sources"):
             continue
         rel_str = "/".join(rel_parts)
+        if _cs.is_dotnet_build_output_path(rel_parts, rel_str):
+            continue
         if not _dc._is_code_path(rel_str):
             continue
         if not include_tests and _dc._is_test_file(rel_str):
@@ -1177,7 +1178,7 @@ def check_silent_fallbacks_in_source(
     if _dc._is_sql_path(rel_path):
         raw_lines = source.splitlines()
         code_only, _ = _sql.scan_sql_lines(raw_lines)
-        for start_ln, end_ln in _sql.find_sql_silent_fallbacks(raw_lines, code_only):
+        for start_ln, end_ln, dialect in _sql.find_sql_silent_fallbacks(raw_lines, code_only):
             if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
                 continue
             findings.append(
@@ -1186,9 +1187,9 @@ def check_silent_fallbacks_in_source(
                     severity=severity,
                     file=rel_path,
                     line=start_ln,
-                    message=f"{rel_path}:{start_ln} SQL WHEN OTHERS handler silently returns a fallback literal without logging or re-raising.",
-                    remediation="Catch a specific SQLSTATE condition or RAISE/log the error instead of returning a silent default.",
-                    meta={"kind": "sql_catch_fallback"},
+                    message=f"{rel_path}:{start_ln} SQL {dialect} handler silently returns a fallback literal without logging or re-raising.",
+                    remediation="Handle a specific error condition or re-raise/log the error instead of returning a silent default.",
+                    meta={"kind": "sql_catch_fallback", "dialect": dialect},
                 )
             )
     return findings

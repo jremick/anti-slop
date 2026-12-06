@@ -108,11 +108,22 @@ class RunDiffGateHookTests(unittest.TestCase):
         proc_default = self._run_hook("--stdin-tool-json", stdin_text=claude_payload)
         self.assertEqual(proc_default.returncode, 0, msg=proc_default.stderr)
 
-        # With --lock-tests (or ANTI_SLOP_LOCK_TESTS=1), Claude Code PreToolUse targeting tests/ -> exit 2
+        # With --lock-tests (or ANTI_SLOP_LOCK_TESTS=1), Claude Code PreToolUse targeting tests/ or .NET *.Tests/ -> exit 2
         proc = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=claude_payload)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc.stderr)
         self.assertIn("tests/test_app.py", proc.stderr)
+
+        dotnet_payload = json.dumps({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "MyApp.Tests/CalcTests.cs"},
+        })
+        self.assertEqual(self._run_hook("--stdin-tool-json", stdin_text=dotnet_payload).returncode, 0)
+        proc_dotnet = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=dotnet_payload)
+        self.assertEqual(proc_dotnet.returncode, 2)
+        self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc_dotnet.stderr)
+        self.assertIn("MyApp.Tests/CalcTests.cs", proc_dotnet.stderr)
 
         proc_lock_env = self._run_hook(
             "--stdin-tool-json",

@@ -224,8 +224,14 @@ HOST_PATH_POSIX_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-])/(?:Users|home)/([^/\s\"'`|)\\:;,\]]+)/"
 )
 HTTP_URL_PREFIX_RE = re.compile(r"^(?:https?|wss?)://", re.IGNORECASE)
+HTTP_URL_WITH_LABEL_RE = re.compile(r"(?:^|[\[:])(?:https?|wss?)://", re.IGNORECASE)
+SHEBANG_INTERP_TAIL_RE = re.compile(
+    r"(?:/bin/|/(?:python\d*(?:\.\d+)?|bash|zsh|sh|node|ruby|perl|env|pwsh)(?:\b|$))",
+    re.IGNORECASE,
+)
+MD_LIST_PREFIX_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*$")
 SUPPRESSION_DIRECTIVE_COMMENT_RE = re.compile(
-    r"^\s*\*?\s*(?:eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|nolint\b)",
+    r"^\s*\*?\s*(?:eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|@ts-nocheck|prettier-ignore|biome-ignore|nolint\b)",
     re.IGNORECASE,
 )
 HOST_PATH_WIN_RE = re.compile(
@@ -1576,25 +1582,34 @@ def _is_real_host_username(user: str) -> bool:
     return bool(REAL_USERNAME_RE.match(cleaned))
 
 
-def _is_url_or_hash_route(line: str, start: int) -> bool:
-    """Return True when a POSIX /home/... or /Users/... match sits inside a URL or SPA hash route."""
-    if start >= 2 and line[start - 2 : start] == "#!" and line[: start - 2].strip():
+def _is_url_or_hash_route(line: str, start: int, matched: str) -> bool:
+    """Return True when a POSIX /home/... or /Users/... match sits inside a URL or /home/ SPA hash route."""
+    token_start = start
+    while token_start > 0 and line[token_start - 1] not in " \t\"'`()<>{}|,;=":
+        token_start -= 1
+    prefix = line[token_start:start]
+    if HTTP_URL_PREFIX_RE.match(prefix) or HTTP_URL_WITH_LABEL_RE.search(prefix):
         return True
+    if not matched.startswith("/home/"):
+        return False
+    if start >= 2 and line[start - 2 : start] == "#!":
+        before_hb = line[: start - 2]
+        if not before_hb.strip() or MD_LIST_PREFIX_RE.match(before_hb):
+            return False
+        tail = re.split(r"[\s\"'`()<>|,;]", line[start:], maxsplit=1)[0]
+        return not bool(SHEBANG_INTERP_TAIL_RE.search(tail))
     if start >= 1 and line[start - 1] == "#":
         before_hash = line[: start - 1]
         if before_hash and before_hash[-1] in "\"'`(/=":
             return True
-    token_start = start
-    while token_start > 0 and line[token_start - 1] not in " \t\"'`()<>|,;":
-        token_start -= 1
-    return bool(HTTP_URL_PREFIX_RE.match(line[token_start:start]))
+    return False
 
 
 def _find_host_path_matches(line: str) -> List[str]:
     matches: List[str] = []
     for regex in (HOST_PATH_POSIX_RE, HOST_PATH_WIN_RE):
         for m in regex.finditer(line):
-            if regex is HOST_PATH_POSIX_RE and _is_url_or_hash_route(line, m.start()):
+            if regex is HOST_PATH_POSIX_RE and _is_url_or_hash_route(line, m.start(), m.group(0)):
                 continue
             if _is_real_host_username(m.group(1)):
                 matches.append(m.group(0))
@@ -1810,7 +1825,7 @@ def check_test_skips_in_source(
     *,
     added_lines: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Detect test-skip/waiver annotations in Python or JS/TS test source text."""
+    """Detect test-skip/waiver annotations in Python, JS/TS, or C# test source text."""
     errors: List[Dict[str, Any]] = []
     for lineno, label in _test_config_skips(Path(rel_path).name, source):
         if added_lines is None or lineno in added_lines:
@@ -1878,16 +1893,21 @@ def check_test_skips_in_source(
         return errors
 
     if _is_cs_path(rel_path):
-        for lineno, label in _cs.find_cs_test_skips(source):
-            if added_lines is not None and lineno not in added_lines:
+        for start_ln, end_ln, label in _cs.find_cs_test_skips(source):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
                 continue
+            report_line = (
+                start_ln
+                if (added_lines is None or start_ln in added_lines)
+                else min(ln for ln in added_lines if start_ln <= ln <= end_ln)
+            )
             errors.append(
                 _finding(
                     code="DIFF-TEST-SKIP",
                     severity="error",
                     file=rel_path,
-                    line=lineno,
-                    message=f"{rel_path}:{lineno} adds C# test-skip/waiver marker '{label}'.",
+                    line=report_line,
+                    message=f"{rel_path}:{report_line} adds C# test-skip/waiver marker '{label}'.",
                     remediation="Fix the underlying failure instead of skipping tests, or pass --allow-test-skip if explicitly authorized.",
                 )
             )
@@ -1902,18 +1922,26 @@ def check_suppressions_in_source(
 ) -> List[Dict[str, Any]]:
     """Detect unjustified lint/type suppression comments in Python, JS/TS, Go, C#, or .NET build configs."""
     if _cs.is_dotnet_build_config(rel_path):
-        return [
-            _finding(
-                code="DIFF-SUPPRESSION",
-                severity="error",
-                file=rel_path,
-                line=lineno,
-                message=f"{rel_path}:{lineno} adds {issue}.",
-                remediation="Fix the compiler/analyzer warning, or document why the project-level suppression is required in an adjacent comment.",
+        build_errors: List[Dict[str, Any]] = []
+        for start_ln, end_ln, issue in _cs.find_dotnet_build_suppressions(rel_path, source):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
+                continue
+            report_line = (
+                start_ln
+                if (added_lines is None or start_ln in added_lines)
+                else min(ln for ln in added_lines if start_ln <= ln <= end_ln)
             )
-            for lineno, issue in _cs.find_dotnet_build_suppressions(rel_path, source)
-            if added_lines is None or lineno in added_lines
-        ]
+            build_errors.append(
+                _finding(
+                    code="DIFF-SUPPRESSION",
+                    severity="error",
+                    file=rel_path,
+                    line=report_line,
+                    message=f"{rel_path}:{report_line} adds {issue}.",
+                    remediation="Fix the compiler/analyzer warning, or document why the project-level suppression is required in an adjacent comment.",
+                )
+            )
+        return build_errors
     if not _is_code_path(rel_path):
         return []
     errors: List[Dict[str, Any]] = []
@@ -1984,16 +2012,21 @@ def check_suppressions_in_source(
         return errors
 
     if _is_cs_path(rel_path):
-        for lineno, issue in _cs.find_cs_suppressions(source):
-            if added_lines is not None and lineno not in added_lines:
+        for start_ln, end_ln, issue in _cs.find_cs_suppressions(source):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
                 continue
+            report_line = (
+                start_ln
+                if (added_lines is None or start_ln in added_lines)
+                else min(ln for ln in added_lines if start_ln <= ln <= end_ln)
+            )
             errors.append(
                 _finding(
                     code="DIFF-SUPPRESSION",
                     severity="error",
                     file=rel_path,
-                    line=lineno,
-                    message=f"{rel_path}:{lineno} adds {issue}.",
+                    line=report_line,
+                    message=f"{rel_path}:{report_line} adds {issue}.",
                     remediation="Fix the analyzer/compiler warning, or scope '#pragma warning disable <ID>' with a reason comment or '[SuppressMessage(..., Justification = \"...\")]'.",
                 )
             )
@@ -2087,14 +2120,12 @@ def check_silent_catches_in_source(
     if _is_cs_path(rel_path):
         code_only, _ = _cs.scan_cs_lines(source.splitlines())
         for catch_lineno, close_lineno in _cs.find_cs_silent_catches(code_only):
-            if added_lines is not None and (
-                catch_lineno not in added_lines and close_lineno not in added_lines
-            ):
+            if added_lines is not None and not any(catch_lineno <= ln <= close_lineno for ln in added_lines):
                 continue
             report_line = (
                 catch_lineno
                 if (added_lines is None or catch_lineno in added_lines)
-                else close_lineno
+                else min(ln for ln in added_lines if catch_lineno <= ln <= close_lineno)
             )
             errors.append(
                 _finding(

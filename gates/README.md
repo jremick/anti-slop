@@ -195,9 +195,9 @@ Follow the prose boundaries in [docs/operating-guide.md](../docs/operating-guide
 | --- | --- | --- | --- |
 | Deep language-specific lint, formatting, and type rules | Primary strength (per-stack setup) | Partial (pattern rules) | Out of scope (keep Ruff/ESLint) |
 | Security taint / dataflow SAST across codebase | Limited | Primary strength | Out of scope (keep Semgrep) |
-| Zero-config polyglot diff gate (Python, JS/TS, Go, Markdown, PR body in one stdlib script) | Separate per-language configs | Requires rulepacks + binary | Native (`--diff - --no-budget`, 0 deps) |
-| Block unauthorized edits under `tests/` and newly added test skips (`DIFF-TEST-SKIP`) | Not enforced by default | Custom rules only | Native (explicit `--allow-test-edit` / `--allow-test-skip`) |
-| Catch unjustified suppressions, silent broad catches, debug leftovers, and stubs on *added diff lines only* | Overlaps on Python (`BLE001`/`PGH003`/`T100`) or JS (`no-empty`/`no-debugger`) per language | Overlaps with custom rules | Unified diff-scoped gate across Python, JS/TS, and Go |
+| Zero-config polyglot diff gate (Python, JS/TS, Go, C#, SQL, Markdown, PR body in one stdlib script) | Separate per-language configs | Requires rulepacks + binary | Native (`--diff - --no-budget`, 0 deps) |
+| Block unauthorized edits under `tests/` and newly added test skips (`DIFF-TEST-SKIP`) | Not enforced by default | Custom rules only | Native (explicit `--lock-tests` / `--allow-test-skip`) |
+| Catch unjustified suppressions, silent broad catches, debug leftovers, and stubs on *added diff lines only* | Overlaps on Python (`BLE001`/`PGH003`/`T100`) or JS (`no-empty`/`no-debugger`) per language | Overlaps with custom rules | Unified diff-scoped gate across Python, JS/TS, Go, C#, and SQL |
 | Verify backticked local repo paths in Markdown docs and PR bodies (`DIFF-BROKEN-DOC-PATH`) | Not covered | Not covered | Native (respects `.gitignore`, globs, URLs, placeholders) |
 | Block hardcoded workstation home paths (`DIFF-HOST-PATH`) and chatbot openers/closers | Not covered | Custom regex only | Native across code, Markdown, and PR bodies |
 | Blocking `PreToolUse` / `Stop` exit-2 hooks for Claude Code, Antigravity, and Codex | Not built in | Not built in | Native (`anti-slop-hook --install <cli>`) |

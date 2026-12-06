@@ -381,7 +381,9 @@ def _candidate_paths(raw: str, repo_root: Path, cwd: Path) -> Set[str]:
 def _is_test_path(norm_path: str) -> bool:
     if not norm_path:
         return False
-    return norm_path == "tests" or norm_path.startswith("tests/") or "/tests/" in norm_path
+    if norm_path == "tests":
+        return True
+    return bool(_import_diff_check()._is_test_path(norm_path))
 
 
 def _extract_paths_from_obj(obj: Any, out: List[str]) -> None:
