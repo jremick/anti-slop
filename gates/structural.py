@@ -48,6 +48,7 @@ from gates import diff_check as _dc  # noqa: E402
 from gates import lang_cs as _cs  # noqa: E402
 from gates import lang_cs_structural as _cs_struct  # noqa: E402
 from gates import lang_sql as _sql  # noqa: E402
+from gates import lang_sql_structural as _sql_struct  # noqa: E402
 
 
 # [Heuristic] Starting structural thresholds; calibrate locally if needed.
@@ -1178,7 +1179,7 @@ def check_silent_fallbacks_in_source(
     if _dc._is_sql_path(rel_path):
         raw_lines = source.splitlines()
         code_only, _ = _sql.scan_sql_lines(raw_lines)
-        for start_ln, end_ln, dialect in _sql.find_sql_silent_fallbacks(raw_lines, code_only):
+        for start_ln, end_ln, dialect in _sql_struct.find_sql_silent_fallbacks(raw_lines, code_only):
             if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
                 continue
             findings.append(
@@ -1385,7 +1386,7 @@ def _blocks_for_path(path: str, source: str, min_stmts: int) -> List[Dict[str, A
     if _dc._is_cs_path(path):
         return _cs_struct.extract_cs_blocks(path, source, min_lines=min_stmts)
     if _dc._is_sql_path(path):
-        return _sql.extract_sql_blocks(path, source, min_lines=min_stmts)
+        return _sql_struct.extract_sql_blocks(path, source, min_lines=min_stmts)
     return []
 
 
@@ -2063,7 +2064,7 @@ def check_god_growth_in_source(
                     meta={"code_lines": non_blank, "threshold": max_file_lines},
                 )
             )
-        routines = _cs_struct.find_cs_methods(code_lines) if is_cs else _sql.find_sql_routines(raw_lines, code_lines)
+        routines = _cs_struct.find_cs_methods(code_lines) if is_cs else _sql_struct.find_sql_routines(raw_lines, code_lines)
         for fn_name, start_ln, end_ln, fn_lines, branches in routines:
             if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
                 continue
@@ -2544,8 +2545,8 @@ def check_commented_code_in_source(
         groups = _cs_struct.extract_cs_pure_comment_groups(source)
         classifier = _cs_struct.classify_cs_comment_line
     elif is_sql:
-        groups = _sql.extract_sql_pure_comment_groups(source)
-        classifier = _sql.classify_sql_comment_line
+        groups = _sql_struct.extract_sql_pure_comment_groups(source)
+        classifier = _sql_struct.classify_sql_comment_line
     else:
         groups = _extract_c_like_pure_comment_groups(source)
         classifier = _classify_js_ts_comment_line if is_js else _classify_go_comment_line

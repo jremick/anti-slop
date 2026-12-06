@@ -87,16 +87,17 @@ def _next_allman_brace(code_only: Sequence[str], after_idx: int) -> Optional[Tup
     return None
 
 
-def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int) -> Optional[Tuple[int, int]]:
+def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int, sig_offset: int = 0) -> Optional[Tuple[int, int]]:
     """Advance past a C# method signature to its opening `{`, returning `(line_idx, col)`."""
     pdepth = 0
     j = sig_idx
     while j < len(code_only):
-        cur = code_only[j]
+        offset = sig_offset if j == sig_idx else 0
+        cur = code_only[j][offset:]
         pdepth += cur.count("(") - cur.count(")")
         if pdepth <= 0:
             if "{" in cur:
-                return j, cur.find("{")
+                return j, cur.find("{") + offset
             if "=>" in cur or cur.rstrip().endswith(";"):
                 return None
             if ")" in cur:
@@ -108,10 +109,10 @@ def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int) -> Optional[
 
 
 def _extract_cs_test_body(
-    comment_stripped: Sequence[str], code_only: Sequence[str], sig_idx: int
+    comment_stripped: Sequence[str], code_only: Sequence[str], sig_idx: int, sig_offset: int = 0
 ) -> Optional[Tuple[int, str, str]]:
     """Return `(end_excl, code_body, comment_stripped_body)` for a block or expression-bodied C# test."""
-    loc = _find_cs_sig_body_start(code_only, sig_idx)
+    loc = _find_cs_sig_body_start(code_only, sig_idx, sig_offset=sig_offset)
     if loc is not None:
         blk = _cs.extract_brace_block(code_only, loc[0], loc[1])
         if blk is None:
@@ -120,7 +121,7 @@ def _extract_cs_test_body(
     # Check expression-bodied test: `public void Foo() => ...;`
     pdepth = 0
     for j in range(sig_idx, min(len(code_only), sig_idx + 12)):
-        cur = code_only[j]
+        cur = code_only[j][sig_offset:] if j == sig_idx else code_only[j]
         pdepth += cur.count("(") - cur.count(")")
         if pdepth <= 0 and "=>" in cur:
             arrow_c = cur.find("=>")
@@ -160,42 +161,88 @@ def _classify_cs_test_body(code_body: str, comment_stripped_body: str, attr_asse
     return None
 
 
-def _skip_attr_block_bounds(code_only: Sequence[str], start_ln: int, end_ln: int) -> Tuple[int, int]:
-    """Expand `(start_ln, end_ln)` (1-based) to cover all contiguous `[...]` attribute lists on the method."""
-    n = len(code_only)
-    top_idx = start_ln - 1
+def _split_leading_attrs(line: str) -> Tuple[str, str]:
+    """Split leading balanced `[...]` attribute lists from trailing code on `line`."""
+    i = 0
+    n = len(line)
+    while i < n:
+        while i < n and line[i].isspace():
+            i += 1
+        if i >= n or line[i] != "[":
+            break
+        depth = 0
+        while i < n:
+            if line[i] == "[":
+                depth += 1
+            elif line[i] == "]":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            i += 1
+        else:
+            return "", ""
+    return line[:i], line[i:].strip()
+
+
+def _scan_attrs_upward(code_only: Sequence[str], top_idx: int) -> int:
     up_depth = 0
     while top_idx > 0:
         prev = code_only[top_idx - 1].strip()
         if up_depth > 0:
             up_depth += prev.count("]") - prev.count("[")
             top_idx -= 1
-            continue
-        if not prev:
+        elif not prev:
             top_idx -= 1
-            continue
-        if prev.endswith("]") or prev.startswith("["):
+        elif prev.startswith("["):
+            if _split_leading_attrs(prev)[1]:
+                break
+            top_idx -= 1
+        elif prev.endswith("]"):
             up_depth = max(0, prev.count("]") - prev.count("["))
             top_idx -= 1
-            continue
-        break
-    bot_idx = end_ln
+        else:
+            break
+    return top_idx
+
+
+def _scan_attrs_downward(code_only: Sequence[str], bot_idx: int) -> Tuple[int, str]:
+    n = len(code_only)
     bracket_depth = 0
     while bot_idx < n:
         stripped = code_only[bot_idx].strip()
         if bracket_depth > 0:
             bracket_depth += stripped.count("[") - stripped.count("]")
             bot_idx += 1
-            continue
-        if not stripped:
+        elif not stripped:
             bot_idx += 1
-            continue
-        if stripped.startswith("["):
+        elif stripped.startswith("["):
+            attrs, tail = _split_leading_attrs(code_only[bot_idx])
+            if tail:
+                return bot_idx, attrs
             bracket_depth = max(0, stripped.count("[") - stripped.count("]"))
             bot_idx += 1
-            continue
-        break
-    return top_idx, bot_idx
+        else:
+            break
+    return bot_idx, ""
+
+
+def _skip_attr_block_bounds(code_only: Sequence[str], start_ln: int, end_ln: int) -> Tuple[int, int, str]:
+    """Return `(top_idx, sig_idx, sig_attrs)` covering all contiguous `[...]` attributes on the method."""
+    top_idx = _scan_attrs_upward(code_only, start_ln - 1)
+    close_idx = end_ln - 1
+    if start_ln == end_ln:
+        attrs, tail = _split_leading_attrs(code_only[close_idx])
+        if tail:
+            return top_idx, close_idx, attrs
+    else:
+        rbr = code_only[close_idx].find("]")
+        if rbr != -1:
+            extra, tail = _split_leading_attrs(code_only[close_idx][rbr + 1 :])
+            if tail:
+                return top_idx, close_idx, code_only[close_idx][: rbr + 1] + extra
+    sig_idx, sig_attrs = _scan_attrs_downward(code_only, end_ln)
+    return top_idx, sig_idx, sig_attrs
 
 
 def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
@@ -209,16 +256,17 @@ def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
     for s_ln, e_ln, attr_code, _ in _cs.iter_cs_attributes(code_only, comment_stripped):
         if not CS_TEST_ATTR_NAME_RE.match(attr_code):
             continue
-        top_idx, sig_idx = _skip_attr_block_bounds(code_only, s_ln, e_ln)
-        if sig_idx >= n or sig_idx in seen_sigs or "(" not in code_only[sig_idx]:
+        top_idx, sig_idx, sig_attrs = _skip_attr_block_bounds(code_only, s_ln, e_ln)
+        sig_tail = code_only[sig_idx][len(sig_attrs) :] if sig_idx < n else ""
+        if sig_idx >= n or sig_idx in seen_sigs or "(" not in sig_tail:
             continue
         seen_sigs.add(sig_idx)
-        attr_text = "\n".join(comment_stripped[top_idx:sig_idx])
-        extracted = _extract_cs_test_body(comment_stripped, code_only, sig_idx)
+        attr_lines = list(code_only[top_idx:sig_idx]) + ([sig_attrs] if sig_attrs else [])
+        extracted = _extract_cs_test_body(comment_stripped, code_only, sig_idx, sig_offset=len(sig_attrs))
         if extracted is None:
             continue
         end_excl, code_body, stripped_body = extracted
-        kind = _classify_cs_test_body(code_body, stripped_body, bool(CS_ATTR_ASSERT_RE.search(attr_text)))
+        kind = _classify_cs_test_body(code_body, stripped_body, bool(CS_ATTR_ASSERT_RE.search("\n".join(attr_lines))))
         if kind is not None:
             findings.append((sig_idx + 1, end_excl, kind))
     return findings

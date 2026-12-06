@@ -1582,26 +1582,33 @@ def _is_real_host_username(user: str) -> bool:
     return bool(REAL_USERNAME_RE.match(cleaned))
 
 
-def _is_url_or_hash_route(line: str, start: int, matched: str) -> bool:
-    """Return True when a POSIX /home/... or /Users/... match sits inside a URL or /home/ SPA hash route."""
+def _is_http_url_prefix(line: str, start: int) -> bool:
     token_start = start
     while token_start > 0 and line[token_start - 1] not in " \t\"'`()<>{}|,;=":
         token_start -= 1
     prefix = line[token_start:start]
-    if HTTP_URL_PREFIX_RE.match(prefix) or HTTP_URL_WITH_LABEL_RE.search(prefix):
+    return bool(HTTP_URL_PREFIX_RE.match(prefix) or HTTP_URL_WITH_LABEL_RE.search(prefix))
+
+
+def _is_hashbang_route(line: str, start: int) -> bool:
+    before_hb = line[: start - 2]
+    if not before_hb.strip() or MD_LIST_PREFIX_RE.match(before_hb):
+        return False
+    tail = re.split(r"[\s\"'`()<>|,;]", line[start:], maxsplit=1)[0]
+    return not bool(SHEBANG_INTERP_TAIL_RE.search(tail))
+
+
+def _is_url_or_hash_route(line: str, start: int, matched: str) -> bool:
+    """Return True when a POSIX /home/... or /Users/... match sits inside a URL or /home/ SPA hash route."""
+    if _is_http_url_prefix(line, start):
         return True
     if not matched.startswith("/home/"):
         return False
     if start >= 2 and line[start - 2 : start] == "#!":
-        before_hb = line[: start - 2]
-        if not before_hb.strip() or MD_LIST_PREFIX_RE.match(before_hb):
-            return False
-        tail = re.split(r"[\s\"'`()<>|,;]", line[start:], maxsplit=1)[0]
-        return not bool(SHEBANG_INTERP_TAIL_RE.search(tail))
+        return _is_hashbang_route(line, start)
     if start >= 1 and line[start - 1] == "#":
         before_hash = line[: start - 1]
-        if before_hash and before_hash[-1] in "\"'`(/=":
-            return True
+        return bool(before_hash and before_hash[-1] in "\"'`(/=")
     return False
 
 

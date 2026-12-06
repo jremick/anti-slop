@@ -1248,10 +1248,14 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
             "    }\n"
             "    [Theory]\n    [InlineData(\n        \"abc\"\n    )]\n"
             "    public void MultilineInlineNoAssert(string s)\n    {\n        var n = s.Length;\n    }\n"
+            "    [Fact] public void SameLineTaut() { Assert.True(true); }\n"
+            "    [Fact] public void SameLineNoAssert() { var ExpectedResult = 1; }\n"
+            "    [TestCase(2, ExpectedResult = 4)] public int SameLineExpected(int x) { return x * 2; }\n"
+            "    [TestCase(1, 2)] public int SameLineParensNoAssert(int a, int b) { return a + b; }\n"
             "}\n"
         )
         tt = structural.check_test_theater_in_source("MyApp.Tests/HardenedTests.cs", cs_tests)
-        self.assertEqual([f["meta"]["kind"] for f in tt], ["over_mocked", "assertion_free"])
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["over_mocked", "assertion_free", "tautological", "assertion_free", "assertion_free"])
 
         # 2. C# & SQL silent-fallback comment/same-line FP protections + dialect-accurate wording.
         cs_ok_sf = (
