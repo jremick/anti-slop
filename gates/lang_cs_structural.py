@@ -21,11 +21,19 @@ from gates import lang_cs as _cs  # noqa: E402
 
 CS_TEST_ATTR_RE = re.compile(
     r"^\s*\[\s*(?:(?:global::)?(?:Xunit(?:\.v3)?|NUnit\.Framework|Microsoft\.VisualStudio\.TestTools\.UnitTesting)\.)?"
-    r"(?:Fact|Theory|Test|TestMethod|StaFact|StaTheory|SkippableFact|SkippableTheory)(?:Attribute)?\b"
+    r"(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|StaFact|StaTheory|SkippableFact|SkippableTheory)(?:Attribute)?\b"
 )
-CS_ASSERT_RE = re.compile(
-    r"\b(?:Assert\s*\.\s*\w+|Assert[A-Z]\w*\s*\(|Should\w*\s*\(|Expect\w*\s*\(|Verify\w*\s*\(|Throws\w*\s*\("
+CS_ATTR_ASSERT_RE = re.compile(r"\b(?:ExpectedResult\s*=|ExpectedException(?:Attribute)?\b)")
+CS_REAL_ASSERT_RE = re.compile(
+    r"\b(?:Assert\s*\.\s*\w+|Assert[A-Z]\w*\s*\(|Should\w*\s*\(|Expect\w*\s*\(|Throws\w*\s*\("
     r"|Check[A-Z]\w*\s*\(|Ensure[A-Z]\w*\s*\(|Require[A-Z]\w*\s*\(|Is\s*\.\s*\w+|Must\w*\s*\(|Fail\s*\()"
+)
+CS_MOCK_SETUP_RE = re.compile(
+    r"\b(?:new\s+Mock\s*<|Mock\s*\.\s*Of\s*<|Substitute\s*\.\s*For\s*<|A\s*\.\s*Fake\s*<)"
+)
+CS_MOCK_VERIFY_RE = re.compile(
+    r"\.\s*(?:Verify(?:Get|Set|All|NoOtherCalls)?\s*\(|Received\s*(?:\([^)]*\))?\s*\.|DidNotReceive\s*\()"
+    r"|\bA\s*\.\s*CallTo\s*\([^)]*\)\s*\.\s*MustHaveHappened"
 )
 CS_TAUTOLOGY_RE = re.compile(
     r"\bAssert\s*\.\s*(?:True\s*\(\s*true\s*\)|False\s*\(\s*false\s*\))"
@@ -95,8 +103,50 @@ def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int) -> Optional[
     return _next_allman_brace(code_only, j)
 
 
+def _extract_cs_test_body(
+    raw_lines: Sequence[str], code_only: Sequence[str], sig_idx: int
+) -> Optional[Tuple[int, str, str]]:
+    """Return `(end_excl, code_body, raw_body)` for a block or expression-bodied C# test."""
+    loc = _find_cs_sig_body_start(code_only, sig_idx)
+    if loc is not None:
+        blk = _cs.extract_brace_block(code_only, loc[0], loc[1])
+        if blk is None:
+            return None
+        return blk[1], "\n".join(blk[2]), "\n".join(raw_lines[blk[0] : blk[1]])
+    # Check expression-bodied test: `public void Foo() => ...;`
+    pdepth = 0
+    for j in range(sig_idx, min(len(code_only), sig_idx + 12)):
+        cur = code_only[j]
+        pdepth += cur.count("(") - cur.count(")")
+        if pdepth <= 0 and "=>" in cur:
+            arrow = cur.find("=>")
+            end = j
+            while end < len(code_only) and ";" not in code_only[end]:
+                end += 1
+            if end >= len(code_only):
+                return None
+            code_part = "\n".join([cur[arrow + 2 :]] + list(code_only[j + 1 : end + 1]))
+            raw_part = "\n".join([raw_lines[j][arrow + 2 :]] + list(raw_lines[j + 1 : end + 1]))
+            return end + 1, code_part, raw_part
+    return None
+
+
+def _classify_cs_test_body(code_body: str, raw_body: str, attr_assert: bool) -> Optional[str]:
+    real_asserts = len(CS_REAL_ASSERT_RE.findall(code_body))
+    mock_verifies = len(CS_MOCK_VERIFY_RE.findall(code_body))
+    mocks = len(CS_MOCK_SETUP_RE.findall(code_body))
+    tauts = len(CS_TAUTOLOGY_RE.findall(raw_body))
+    if tauts > 0 and tauts >= real_asserts + mock_verifies:
+        return "tautological"
+    if real_asserts == 0 and not attr_assert and mocks >= 3:
+        return "over_mocked"
+    if real_asserts == 0 and mock_verifies == 0 and not attr_assert:
+        return "assertion_free"
+    return None
+
+
 def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
-    """Return [(start_ln, end_ln, kind)] for assertion-free or tautological C# test methods."""
+    """Return [(start_ln, end_ln, kind)] for assertion-free, tautological, or over-mocked C# tests."""
     raw_lines = source.splitlines()
     code_only, _ = _cs.scan_cs_lines(raw_lines)
     n = len(code_only)
@@ -106,21 +156,22 @@ def find_cs_test_theater(source: str) -> List[Tuple[int, int, str]]:
         if not CS_TEST_ATTR_RE.match(code_only[i]):
             i += 1
             continue
+        attr_start = i
         sig_idx = i + 1
         while sig_idx < n and (not code_only[sig_idx].strip() or code_only[sig_idx].lstrip().startswith("[")):
             sig_idx += 1
-        loc = _find_cs_sig_body_start(code_only, sig_idx) if (sig_idx < n and "(" in code_only[sig_idx]) else None
-        blk = _cs.extract_brace_block(code_only, loc[0], loc[1]) if loc else None
-        if blk is None:
+        if sig_idx >= n or "(" not in code_only[sig_idx]:
             i = sig_idx + 1
             continue
-        open_idx, end_excl, body_lines = blk
-        asserts = len(CS_ASSERT_RE.findall("\n".join(body_lines)))
-        tauts = len(CS_TAUTOLOGY_RE.findall("\n".join(raw_lines[open_idx:end_excl])))
-        if tauts > 0 and tauts >= asserts:
-            findings.append((sig_idx + 1, end_excl, "tautological"))
-        elif asserts == 0:
-            findings.append((sig_idx + 1, end_excl, "assertion_free"))
+        attr_text = "\n".join(raw_lines[attr_start:sig_idx])
+        extracted = _extract_cs_test_body(raw_lines, code_only, sig_idx)
+        if extracted is None:
+            i = sig_idx + 1
+            continue
+        end_excl, code_body, raw_body = extracted
+        kind = _classify_cs_test_body(code_body, raw_body, bool(CS_ATTR_ASSERT_RE.search(attr_text)))
+        if kind is not None:
+            findings.append((sig_idx + 1, end_excl, kind))
         i = max(end_excl, i + 1)
     return findings
 

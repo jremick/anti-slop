@@ -1886,6 +1886,68 @@ class GateAssetsIntegrityTests(unittest.TestCase):
         res_ok = diff_check.check_diff(_mk_diff("migrations/02.sql", valid_sql), no_budget=True)
         self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
 
+    def test_csharp_ecosystem_interpolated_strings_skips_catches_and_build_waivers(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        # Interpolated strings with nested quotes must not leak comments or break scanning.
+        interp_ok = (
+            'public class Log {\n'
+            '    public string A() => $"Hello {Fmt("x")} // TODO: inside interp";\n'
+            '    public string B() => $@"Line {Fmt("y")} // FIXME: inside verbatim interp";\n'
+            '    public void C() { try { Work(); } catch (Exception ex) when (ex is TimeoutException) { } }\n'
+            '}\n'
+        )
+        self.assertTrue(diff_check.check_diff(_mk_diff("src/Log.cs", interp_ok), no_budget=True)["ok"])
+
+        bad_cases = [
+            ("MyApp.Tests/CalcTests.cs", '[TestCase(1, Ignore = "later")]\npublic void Runs(int n) {}', "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "[Explicit]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "[Fact(Explicit = true)]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "Assert.SkipWhen(true, \"skip\");", "DIFF-TEST-SKIP"),
+            ("src/App.cs", "try { Work(); } catch (Exception ex) { _ = ex; }", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "try { Work(); } catch (Exception) when (true) { }", "DIFF-SILENT-CATCH"),
+            ("src/App.csproj", "<PropertyGroup><NoWarn>CS8600</NoWarn></PropertyGroup>", "DIFF-SUPPRESSION"),
+            ("Directory.Build.props", "<PropertyGroup><TreatWarningsAsErrors>false</TreatWarningsAsErrors></PropertyGroup>", "DIFF-SUPPRESSION"),
+            (".editorconfig", "[*.cs]\ndotnet_diagnostic.CA1000.severity = none", "DIFF-SUPPRESSION"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {path}: {snippet!r}")
+
+        # Documented .NET build waivers and .NET *.Tests/ folder lock_tests check.
+        doc_csproj = "<!-- Aspire DCP uses NuGet bundle. -->\n<NoWarn>$(NoWarn);ASPIRE010</NoWarn>"
+        doc_ec = "# Generated protobufs ignore CA1000.\ndotnet_diagnostic.CA1000.severity = none"
+        self.assertTrue(diff_check.check_diff(_mk_diff("src/App.csproj", doc_csproj), no_budget=True)["ok"])
+        self.assertTrue(diff_check.check_diff(_mk_diff(".editorconfig", doc_ec), no_budget=True)["ok"])
+        locked = diff_check.check_diff(_mk_diff("MyApp.Tests/TestServer.cs", "public class TestServer {}"), no_budget=True, allow_test_edit=False)
+        self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", _codes(locked["errors"]))
+
+    def test_sql_multi_dialect_diff_gates(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        bad_cases = [
+            ("db/mysql.sql", "# TODO: tighten constraint\nSELECT `id` FROM `orders`;", "DIFF-STUB-TODO"),
+            ("db/mysql.sql", "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not implemented';", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/mysql.sql", "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;", "DIFF-SILENT-CATCH"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}")
+
+        # PostgreSQL `#>>` operator must never be misparsed as a MySQL comment.
+        pg_json = "SELECT entry #>> '{a,b}' FROM items; -- ok\n"
+        self.assertTrue(diff_check.check_diff(_mk_diff("db/pg.sql", pg_json), no_budget=True)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

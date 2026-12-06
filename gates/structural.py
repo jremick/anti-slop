@@ -840,6 +840,9 @@ def check_test_theater_in_source(
             if kind == "tautological":
                 msg = f"{rel_path}:{start_ln} C# test only executes tautological assertion(s)."
                 rem = "Assert real return values or state changes instead of constant tautologies."
+            elif kind == "over_mocked":
+                msg = f"{rel_path}:{start_ln} C# test heavily mocks collaborators (>= 3 mocks) with zero real assertions."
+                rem = "Assert real return values or state transitions rather than relying solely on mock setups/verifications."
             else:
                 msg = f"{rel_path}:{start_ln} C# test method has zero Assert/verification checks."
                 rem = "Add explicit Assert.* checks verifying the expected output or state change."

@@ -1184,6 +1184,48 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
         copy_hits = structural.check_duplicate_blocks({"m/01.sql": (mig1, None), "m/03.sql": (mig3_copy, None)})
         self.assertEqual(_codes(copy_hits), {"STRUCT-DUPLICATE-BLOCK"})
 
+    def test_csharp_extended_test_theater_and_sql_multi_dialect_structural(self) -> None:
+        # NUnit ExpectedResult & MSTest ExpectedException pass; expression-bodied tautology & over-mocked fail.
+        cs_tests = (
+            "public sealed class EcoTests\n{\n"
+            "    [TestCase(2, ExpectedResult = 4)]\n    public int Doubles(int x) { return x * 2; }\n"
+            "    [TestMethod]\n    [ExpectedException(typeof(ArgumentException))]\n    public void RejectsBad() { Parse(null); }\n"
+            "    [Fact]\n    public void ExprTaut() => Assert.True(true);\n"
+            "    [Fact]\n    public void OverMocked()\n    {\n"
+            "        var a = new Mock<IA>(); var b = new Mock<IB>(); var c = new Mock<IC>();\n"
+            "        Run(a.Object, b.Object, c.Object);\n"
+            "        a.Verify(x => x.Go());\n"
+            "    }\n"
+            "    [Fact]\n    public void SmallMockVerifyOk()\n    {\n"
+            "        var a = new Mock<IA>();\n        Run(a.Object);\n        a.Verify(x => x.Go());\n"
+            "    }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("MyApp.Tests/EcoTests.cs", cs_tests)
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["tautological", "over_mocked"])
+
+        # T-SQL parameterless CREATE OR ALTER PROC + BEGIN CATCH fallback (no semicolon),
+        # MySQL CONTINUE HANDLER fallback, and PL/pgSQL nested END IF inside WHEN OTHERS.
+        tsql = (
+            "CREATE OR ALTER PROC dbo.ProcessOrder @Id INT AS\nBEGIN\n"
+            + "\n".join(f"  IF @Id = {i} SET @x = {i};" for i in range(15))
+            + "\n  BEGIN TRY EXEC dbo.Work @Id END TRY\n  BEGIN CATCH\n    RETURN 0\n  END CATCH\nEND\nGO\n"
+        )
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/proc.sql", tsql)), {"STRUCT-SILENT-FALLBACK"})
+        god = structural.check_god_growth_in_source("db/proc.sql", tsql, max_file_lines=0)
+        self.assertEqual(_codes(god), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god[0]["meta"]["function"], "dbo.ProcessOrder")
+
+        mysql = "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN RETURN NULL; END;\n"
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/m.sql", mysql)), {"STRUCT-SILENT-FALLBACK"})
+
+        pg_nested = (
+            "CREATE FUNCTION app.f(dbg boolean) RETURNS integer LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  RETURN 1;\nEXCEPTION WHEN OTHERS THEN\n"
+            "  IF dbg THEN\n    NULL;\n  END IF;\n  RETURN 0;\nEND;\n$$;\n"
+        )
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/p.sql", pg_nested)), {"STRUCT-SILENT-FALLBACK"})
+
 
 if __name__ == "__main__":
     unittest.main()

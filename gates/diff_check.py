@@ -318,7 +318,10 @@ def _normalize_relpath(raw: str) -> str:
 
 def _is_test_path(path: str) -> bool:
     norm = _normalize_relpath(path)
-    return norm.startswith("tests/") or "/tests/" in norm
+    if norm.startswith("tests/") or "/tests/" in norm:
+        return True
+    parts = norm.split("/")
+    return any(_cs.DOTNET_TEST_DIR_RE.match(part) for part in parts[:-1])
 
 
 def _is_test_file(path: str) -> bool:
@@ -338,7 +341,7 @@ def _is_code_path(path: str) -> bool:
 def _is_test_config(path: str) -> bool:
     name = Path(path).name
     return (name in PYTEST_CONFIG_SECTIONS or name in {"conftest.py", "package.json"}
-            or bool(JS_RUNNER_CONFIG.fullmatch(name)))
+            or bool(JS_RUNNER_CONFIG.fullmatch(name)) or _cs.is_dotnet_build_config(path))
 
 
 def _is_js_ts_path(path: str) -> bool:
@@ -1897,7 +1900,20 @@ def check_suppressions_in_source(
     *,
     added_lines: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Detect unjustified lint/type suppression comments in Python, JS/TS, or Go source text."""
+    """Detect unjustified lint/type suppression comments in Python, JS/TS, Go, C#, or .NET build configs."""
+    if _cs.is_dotnet_build_config(rel_path):
+        return [
+            _finding(
+                code="DIFF-SUPPRESSION",
+                severity="error",
+                file=rel_path,
+                line=lineno,
+                message=f"{rel_path}:{lineno} adds {issue}.",
+                remediation="Fix the compiler/analyzer warning, or document why the project-level suppression is required in an adjacent comment.",
+            )
+            for lineno, issue in _cs.find_dotnet_build_suppressions(rel_path, source)
+            if added_lines is None or lineno in added_lines
+        ]
     if not _is_code_path(rel_path):
         return []
     errors: List[Dict[str, Any]] = []
@@ -2631,8 +2647,9 @@ def _check_code_credibility_in_hunks(
 
     def source_findings(source: str, added: Set[int]) -> List[Dict[str, Any]]:
         findings = [] if allow_test_skip else check_test_skips_in_source(path, source, added_lines=added)
-        if is_code:
+        if is_code or _cs.is_dotnet_build_config(path):
             findings.extend(check_suppressions_in_source(path, source, added_lines=added))
+        if is_code:
             findings.extend(check_silent_catches_in_source(path, source, added_lines=added))
             findings.extend(check_debug_leftovers_in_source(path, source, added_lines=added))
             findings.extend(check_host_paths(source, source=path, added_lines=added))
@@ -3571,6 +3588,8 @@ def check_files(
         text = disk_path.read_text(encoding="utf-8")
         if not effective_allow_test_skip and (_is_test_file(rel) or _is_test_config(rel)):
             errors.extend(check_test_skips_in_source(rel, text))
+        if _cs.is_dotnet_build_config(rel):
+            errors.extend(check_suppressions_in_source(rel, text))
         if _is_code_path(rel):
             _check_code_stubs_in_file(rel, text, errors)
             errors.extend(check_suppressions_in_source(rel, text))
