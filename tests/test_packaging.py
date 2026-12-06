@@ -509,6 +509,11 @@ class PackagingMetadataTests(unittest.TestCase):
             self.assertIn("persist-credentials: false", wf_text)
             self.assertIn("results/*/artifacts/**", wf_text)
             self.assertIn("benchmarks/sources/**", wf_text)
+            for py_file in sorted((REPO_ROOT / "gates").glob("*.py")):
+                if py_file.name != "__init__.py":
+                    self.assertIn(f"gates/{py_file.name}", wf_text)
+            self.assertIn("gates/hooks/README.md", wf_text)
+            self.assertIn("gates/hooks/run_diff_gate_hook.py", wf_text)
 
     def test_pre_commit_hooks_yaml_definition(self) -> None:
         hook_cfg = REPO_ROOT / ".pre-commit-hooks.yaml"

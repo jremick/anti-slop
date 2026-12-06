@@ -60,11 +60,13 @@ jobs:
             standard/core.md
             skills/anti-slop/SKILL.md
             gates/README.md
+            gates/hooks/README.md
             gates/api_checks.py
             gates/architecture.py
             gates/audit.py
             gates/cli.py
             gates/diff_check.py
+            gates/git_diff.py
             gates/learn.py
             gates/mutate.py
             gates/review.py

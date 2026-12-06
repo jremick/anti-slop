@@ -9,7 +9,7 @@
 
 Piling more prose rules into `AGENTS.md` or `CLAUDE.md` raises token cost and still lets shortcuts slip through—and once a shortcut lands in your repo, future agent turns imitate it. `anti-slop` enforces deterministic, fail-closed diff checks mid-turn before the agent finishes, explains structural risks in plain English, and re-enforces base-branch policy in CI.
 
-> **`v1.0.0-rc.1`** · Python 3.11+ standard library only (`0` third-party dependencies) · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Cross-family audited with a transparent [Threat Model](#threat-model--known-bypasses) and reproducible benchmarks.
+> **`v1.0.0-rc.2`** · Python 3.11+ standard library only (`0` third-party dependencies) · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Cross-family audited with a transparent [Threat Model](#threat-model--known-bypasses) and reproducible benchmarks.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hook-loop-dark.svg">
@@ -54,15 +54,15 @@ Compounding Slop Risks (Review Before Merging)
 
 ### 1. Install once and wire your coding agent
 
-Install the zero-dependency CLI (`v1.0.0-rc.1`) and wire blocking mid-turn hooks plus the workflow skill. Preview config edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`). [Agent workflow skill](skills/anti-slop/SKILL.md)
+Install the zero-dependency CLI (`v1.0.0-rc.2`) and wire blocking mid-turn hooks plus the workflow skill. Preview config edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`). [Agent workflow skill](skills/anti-slop/SKILL.md)
 
 ```bash
-uv tool install git+https://github.com/jremick/anti-slop@v1.0.0-rc.1
+uv tool install git+https://github.com/jremick/anti-slop@v1.0.0-rc.2
 anti-slop hook --install claude --dry-run && anti-slop skill install claude --dry-run
 anti-slop hook --install claude && anti-slop skill install claude   # or: antigravity | codex
 ```
 
-Prefer zero global install? Run `uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop` (or `uv tool install .` from a local checkout).
+Prefer zero global install? Run `uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.2 anti-slop` (or `uv tool install .` from a local checkout).
 
 ### 2. Ask your agent in plain English
 
@@ -85,7 +85,7 @@ The Action reads policy and lock files from the resolved base commit, so it need
   with:
     fetch-depth: 0
     persist-credentials: false
-- uses: jremick/anti-slop@v1.0.0-rc.1
+- uses: jremick/anti-slop@v1.0.0-rc.2
   with:
     no-budget: "true"
     check-pr-body: "true"
@@ -108,7 +108,7 @@ The Action reads policy and lock files from the resolved base commit, so it need
 ```yaml
 repos:
   - repo: https://github.com/jremick/anti-slop
-    rev: v1.0.0-rc.1
+    rev: v1.0.0-rc.2
     hooks:
       - id: anti-slop-diff
       # Or opt in to plain-English review (shortcuts + structural/architectural + learned rules):
@@ -203,8 +203,8 @@ Anti-slop provides **guardrails for cooperative coding agents**. A local user or
 | Boundary | What to account for |
 | --- | --- |
 | Hook coverage | Pre-edit hooks cover the harness’s supported editing tools. Shell writes can occur before Stop. Stop compares the final worktree to the session baseline. Anti-slop’s own loop guard checks policy but skips the diff on a repeated Stop marked `stop_hook_active` or `continuationActive`. Transient changes and effects outside the repository can escape the final check. |
-| Git state | Stop relies on the baseline file in `<git-dir>/anti-slop-sessions/`. A writer can change the recorded starting revision. The index flags `assume-unchanged` and `skip-worktree` can hide tracked edits. Untracked coverage follows Git’s ignore rules, including `.git/info/exclude`. The Action and local collectors request text hunks even when `.gitattributes` marks a file `-diff`. Checks on a supplied patch can inspect only the hunks it contains. |
-| Test selection and suppression | The gate checks literal focus and skip markers, common pytest collection edits, and selected Jest, Vitest and npm settings. It can miss aliases, computed selectors, plugins, environment overrides, and list entries added below an existing runner exclusion. A partial patch can omit the enclosing hook or configuration section. The default test-edit lock covers directories named `tests`. Projects using a directory named `test` can lock it explicitly. Exception context managers and file-wide directives such as `@ts-nocheck` also need separate review. |
+| Git state | Stop relies on the baseline file in `<git-dir>/anti-slop-sessions/` and active Git reflogs when excluding fetched upstream fast-forwards or merges (failing closed when reflogs are disabled). A writer can change the recorded starting revision or reflogs. The index flags `assume-unchanged` and `skip-worktree` can hide tracked edits. Untracked coverage follows Git’s ignore rules, including `.git/info/exclude`. The Action and local collectors request text hunks even when `.gitattributes` marks a file `-diff`. Checks on a supplied patch can inspect only the hunks it contains. |
+| Test selection and suppression | The gate checks literal focus and skip markers, common pytest collection edits, and selected Jest, Vitest and npm settings. It can miss aliases, computed selectors, plugins, environment overrides, and list entries added below an existing runner exclusion. A partial patch can omit the enclosing hook or configuration section. The opt-in test-edit lock (`--lock-tests` or `<repo>/.anti-slop/config.json` `lock_tests: true`) covers directories named `tests`. Projects using a directory named `test` can lock it explicitly via protected paths. Exception context managers and file-wide directives such as `@ts-nocheck` also need separate review. |
 | Policy and overrides | The hardened Action reads lock and rule policy from a resolved base ref. Keep the required check, workflow, ref, and action code under trusted control. The local benchmark flag and explicit allow options are operator inputs. Anyone controlling the invocation can change them. |
 | Verification | Run only trusted recipes and test commands. Recipe strings execute in a shell with the caller’s access. A stale listener can answer a readiness check. Service cleanup can be interrupted, and non-finite JSON numbers can evade numeric bounds. The saved checksum covers the recorded result and Git-state fingerprint. A writer can recompute it, and ignored inputs can change independently. Re-run the intended recipe in a controlled environment for a release decision. |
 | Mutation | The engine writes mutants to a temporary copy. The test command still runs with the caller’s OS permissions. Use a disposable, least-privileged runner for unfamiliar code. |

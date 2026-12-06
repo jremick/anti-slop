@@ -1,5 +1,5 @@
 # Opt-in Layer-1 Anti-Slop CI Ratchet Template.
-# The v1.0.0-rc.1 reference below becomes available when the release candidate is tagged.
+# Pins the v1.0.0-rc.2 release candidate tag below.
 # Copy to `.github/workflows/anti-slop-ratchet.yml` and enable only the jobs
 # that fit your repository stack. Each job is independent with zero cross-job
 # dependencies so teams can adopt gates incrementally without harness bloat.
@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Anti-Slop Diff Gate (reusable action)
-        uses: jremick/anti-slop@v1.0.0-rc.1
+        uses: jremick/anti-slop@v1.0.0-rc.2
         with:
           allow-test-edit: ${{ contains(github.event.pull_request.labels.*.name, 'allow-test-edit') }}
           allow-test-skip: 'false'
@@ -55,7 +55,7 @@ jobs:
 
       # Alternative A (zero-clone uvx CLI, e.g., outside GitHub Actions):
       #   git diff --text --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" -- \
-      #     | uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop diff --diff - --repo-root . --no-budget
+      #     | uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.2 anti-slop diff --diff - --repo-root . --no-budget
       #
       # Alternative B (if you vendor the release's `gates/` package inside this repo):
       #   git diff --text --unified=3 "origin/${GITHUB_BASE_REF}...HEAD" -- \
@@ -88,9 +88,9 @@ jobs:
           if [ -f gates/api_checks.py ]; then
             python3 -B gates/api_checks.py "${CONFIGS[@]}"
           elif command -v uvx >/dev/null 2>&1; then
-            uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.1 anti-slop api "${CONFIGS[@]}"
+            uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.2 anti-slop api "${CONFIGS[@]}"
           else
-            python3 -m pip install --quiet "git+https://github.com/jremick/anti-slop@v1.0.0-rc.1"
+            python3 -m pip install --quiet "git+https://github.com/jremick/anti-slop@v1.0.0-rc.2"
             anti-slop api "${CONFIGS[@]}"
           fi
 
