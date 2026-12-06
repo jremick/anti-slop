@@ -66,6 +66,7 @@ CS_NON_METHOD_KEYWORDS = frozenset({
     "return", "new", "where", "class", "struct", "record", "interface", "enum", "namespace", "delegate",
 })
 CS_BRANCH_RE = re.compile(r"\b(?:if|for|foreach|while|case|catch)\b|&&|\|\||\?\?")
+CS_BODY_OPENER_RE = re.compile(r"=>|\{|;")
 CS_COMMENT_STRONG_RE = re.compile(
     r"^(?:using\s+[A-Za-z_][\w.]*\s*;|namespace\s+[A-Za-z_][\w.]*|"
     r"(?:public|private|protected|internal)\s+(?:static\s+|async\s+|readonly\s+|sealed\s+|override\s+)*"
@@ -76,66 +77,82 @@ CS_COMMENT_STRONG_RE = re.compile(
 CS_COMMENT_WEAK_RE = re.compile(r"^(?:\{|\}|\};|\);|else\s*\{?|catch\b|finally\s*\{?)$")
 
 
-def _next_allman_brace(code_only: Sequence[str], after_idx: int) -> Optional[Tuple[int, int]]:
-    nxt = after_idx + 1
-    while nxt < len(code_only):
-        stripped = code_only[nxt].lstrip()
-        if not stripped or stripped.startswith("where "):
-            nxt += 1
-            continue
-        return (nxt, code_only[nxt].find("{")) if stripped.startswith("{") else None
+def _find_cs_param_close(code_only: Sequence[str], sig_idx: int, sig_offset: int = 0) -> Optional[Tuple[int, int]]:
+    pdepth = 0
+    opened = False
+    for j in range(sig_idx, min(len(code_only), sig_idx + 20)):
+        line = code_only[j]
+        for col in range(sig_offset if j == sig_idx else 0, len(line)):
+            ch = line[col]
+            if ch == "(":
+                pdepth += 1
+                opened = True
+            elif ch == ")" and opened:
+                pdepth -= 1
+                if pdepth == 0:
+                    return j, col + 1
     return None
 
 
-def _find_cs_sig_body_start(code_only: Sequence[str], sig_idx: int, sig_offset: int = 0) -> Optional[Tuple[int, int]]:
-    """Advance past a C# method signature to its opening `{`, returning `(line_idx, col)`."""
-    pdepth = 0
-    j = sig_idx
-    while j < len(code_only):
-        offset = sig_offset if j == sig_idx else 0
-        cur = code_only[j][offset:]
-        pdepth += cur.count("(") - cur.count(")")
-        if pdepth <= 0:
-            if "{" in cur:
-                return j, cur.find("{") + offset
-            if "=>" in cur or cur.rstrip().endswith(";"):
+def _find_cs_body_opener(
+    code_only: Sequence[str], sig_idx: int, sig_offset: int = 0
+) -> Optional[Tuple[str, int, int]]:
+    """Return `("block"|"expr", line_idx, col)` for a C# method signature, or `None` if bodiless."""
+    close = _find_cs_param_close(code_only, sig_idx, sig_offset)
+    if close is None:
+        return None
+    for j in range(close[0], min(len(code_only), close[0] + 12)):
+        col_base = close[1] if j == close[0] else 0
+        m = CS_BODY_OPENER_RE.search(code_only[j][col_base:])
+        if m:
+            tok = m.group(0)
+            if tok == ";":
                 return None
-            if ")" in cur:
+            return ("expr" if tok == "=>" else "block"), j, col_base + m.start()
+    return None
+
+
+def _extract_cs_expr_body(
+    comment_stripped: Sequence[str], code_only: Sequence[str], start_idx: int, arrow_col: int
+) -> Optional[Tuple[int, str, str]]:
+    depth = 0
+    end_idx = -1
+    for j in range(start_idx, len(code_only)):
+        line = code_only[j]
+        for col in range(arrow_col + 2 if j == start_idx else 0, len(line)):
+            ch = line[col]
+            if ch in "({[":
+                depth += 1
+            elif ch in ")}]" and depth > 0:
+                depth -= 1
+            elif ch == ";" and depth == 0:
+                end_idx = j
                 break
-            if j > sig_idx and cur.strip() and not cur.lstrip().startswith("where "):
-                break
-        j += 1
-    return _next_allman_brace(code_only, j)
+        if end_idx != -1:
+            break
+    if end_idx == -1:
+        return None
+    code_part = "\n".join([code_only[start_idx][arrow_col + 2 :]] + list(code_only[start_idx + 1 : end_idx + 1]))
+    raw_arrow = comment_stripped[start_idx].find("=>")
+    raw_head = comment_stripped[start_idx][raw_arrow + 2 :] if raw_arrow != -1 else ""
+    raw_part = "\n".join([raw_head] + list(comment_stripped[start_idx + 1 : end_idx + 1]))
+    return end_idx + 1, code_part, raw_part
 
 
 def _extract_cs_test_body(
     comment_stripped: Sequence[str], code_only: Sequence[str], sig_idx: int, sig_offset: int = 0
 ) -> Optional[Tuple[int, str, str]]:
     """Return `(end_excl, code_body, comment_stripped_body)` for a block or expression-bodied C# test."""
-    loc = _find_cs_sig_body_start(code_only, sig_idx, sig_offset=sig_offset)
-    if loc is not None:
-        blk = _cs.extract_brace_block(code_only, loc[0], loc[1])
-        if blk is None:
-            return None
-        return blk[1], "\n".join(blk[2]), "\n".join(comment_stripped[blk[0] : blk[1]])
-    # Check expression-bodied test: `public void Foo() => ...;`
-    pdepth = 0
-    for j in range(sig_idx, min(len(code_only), sig_idx + 12)):
-        cur = code_only[j][sig_offset:] if j == sig_idx else code_only[j]
-        pdepth += cur.count("(") - cur.count(")")
-        if pdepth <= 0 and "=>" in cur:
-            arrow_c = cur.find("=>")
-            arrow_r = comment_stripped[j].find("=>")
-            end = j
-            while end < len(code_only) and ";" not in code_only[end]:
-                end += 1
-            if end >= len(code_only):
-                return None
-            code_part = "\n".join([cur[arrow_c + 2 :]] + list(code_only[j + 1 : end + 1]))
-            raw_head = comment_stripped[j][arrow_r + 2 :] if arrow_r != -1 else ""
-            raw_part = "\n".join([raw_head] + list(comment_stripped[j + 1 : end + 1]))
-            return end + 1, code_part, raw_part
-    return None
+    opener = _find_cs_body_opener(code_only, sig_idx, sig_offset)
+    if opener is None:
+        return None
+    kind, line_idx, col = opener
+    if kind == "expr":
+        return _extract_cs_expr_body(comment_stripped, code_only, line_idx, col)
+    blk = _cs.extract_brace_block(code_only, line_idx, col)
+    if blk is None:
+        return None
+    return blk[1], "\n".join(blk[2]), "\n".join(comment_stripped[blk[0] : blk[1]])
 
 
 def _mask_strings_by_hash(text: str) -> str:
@@ -360,8 +377,8 @@ def find_cs_methods(code_only: Sequence[str]) -> List[Tuple[str, int, int, int, 
         if not m or m.group(1) in CS_NON_METHOD_KEYWORDS or CS_TYPE_DECL_RE.search(line[: m.start(1)]):
             i += 1
             continue
-        loc = _find_cs_sig_body_start(code_only, i)
-        blk = _cs.extract_brace_block(code_only, loc[0], loc[1]) if loc else None
+        opener = _find_cs_body_opener(code_only, i)
+        blk = _cs.extract_brace_block(code_only, opener[1], opener[2]) if opener and opener[0] == "block" else None
         if blk is None:
             i += 1
             continue

@@ -1252,10 +1252,18 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
             "    [Fact] public void SameLineNoAssert() { var ExpectedResult = 1; }\n"
             "    [TestCase(2, ExpectedResult = 4)] public int SameLineExpected(int x) { return x * 2; }\n"
             "    [TestCase(1, 2)] public int SameLineParensNoAssert(int a, int b) { return a + b; }\n"
+            "    [Fact] public void ExprLambdaThrows() => Assert.Throws<ArgumentException>(() => { Parse(null); });\n"
+            "    [Fact]\n    public void ExprMultilineLambdaThrows() => Assert.Throws<ArgumentException>(() => {\n"
+            "        var x = Parse(null);\n        Use(x);\n    });\n"
+            "    [Fact] public void ExprLambdaNoAssert() => RunAction(() => { var x = 1; });\n"
+            "    [Fact] public void BlockWithLambdaTaut() { Action a = () => { var x = 1; }; Assert.True(true); }\n"
             "}\n"
         )
         tt = structural.check_test_theater_in_source("MyApp.Tests/HardenedTests.cs", cs_tests)
-        self.assertEqual([f["meta"]["kind"] for f in tt], ["over_mocked", "assertion_free", "tautological", "assertion_free", "assertion_free"])
+        self.assertEqual(
+            [f["meta"]["kind"] for f in tt],
+            ["over_mocked", "assertion_free", "tautological", "assertion_free", "assertion_free", "assertion_free", "tautological"],
+        )
 
         # 2. C# & SQL silent-fallback comment/same-line FP protections + dialect-accurate wording.
         cs_ok_sf = (
