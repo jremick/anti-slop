@@ -1066,6 +1066,46 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
         self.assertEqual(p_sub_files.returncode, 1, msg=p_sub_files.stdout + p_sub_files.stderr)
         self.assertIn("LEARNED-L-001", p_sub_files.stdout)
 
+    def test_review_honors_repo_config_exclude_ignore_rules_and_lock_tests(self) -> None:
+        (self.root / ".anti-slop").mkdir()
+        (self.root / ".anti-slop/config.json").write_text(
+            json.dumps({
+                "lock_tests": True,
+                "exclude": ["generated/**"],
+                "ignore_rules": ["STRUCT-TEST-THEATER"],
+            }),
+            encoding="utf-8",
+        )
+        diff_text = (
+            "diff --git a/generated/gen.py b/generated/gen.py\n"
+            "--- /dev/null\n"
+            "+++ b/generated/gen.py\n"
+            "@@ -0,0 +1,6 @@\n"
+            "+def fallback(x):\n"
+            "+    try:\n"
+            "+        return int(x)\n"
+            "+    except Exception:\n"
+            "+        return 0\n"
+            "+    breakpoint()\n"
+            "diff --git a/tests/test_smoke.py b/tests/test_smoke.py\n"
+            "--- /dev/null\n"
+            "+++ b/tests/test_smoke.py\n"
+            "@@ -0,0 +1,2 @@\n"
+            "+def test_no_assert():\n"
+            "+    val = 1 + 1\n"
+        )
+        # Config excludes generated/** (neither DIFF-DEBUG-LEFTOVER nor STRUCT-SILENT-FALLBACK fires),
+        # ignores STRUCT-TEST-THEATER, and enforces lock_tests=True on tests/.
+        rep_locked = review.review_diff(diff_text, repo_root=self.root)
+        self.assertFalse(rep_locked["ok"])
+        self.assertEqual(_codes(rep_locked["errors"]), {"DIFF-UNAUTHORIZED-TEST-EDIT"})
+        self.assertEqual(_codes(rep_locked["warnings"]), set())
+
+        # Explicit allow_test_edit=True overrides config lock_tests=True.
+        rep_allowed = review.review_diff(diff_text, repo_root=self.root, allow_test_edit=True)
+        self.assertTrue(rep_allowed["ok"], msg=rep_allowed["errors"])
+        self.assertEqual(rep_allowed["warnings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

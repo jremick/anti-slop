@@ -19,7 +19,7 @@
     Strict opt-in variant of anti-slop-diff that also blocks edits under tests/
     (DIFF-UNAUTHORIZED-TEST-EDIT) in addition to all objective defect gates.
   entry: anti-slop-diff
-  args: [--no-budget]
+  args: [--no-budget, --lock-tests]
   language: python
   types: [file]
   files: '\.(py|js|jsx|ts|tsx|mjs|cjs|go|md|markdown)$'

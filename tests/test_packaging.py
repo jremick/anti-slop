@@ -175,6 +175,7 @@ class PackagingMetadataTests(unittest.TestCase):
 
         required_inputs = (
             "allow-test-edit",
+            "lock-tests",
             "allow-test-skip",
             "strict-prose",
             "no-budget",
@@ -469,6 +470,33 @@ class PackagingMetadataTests(unittest.TestCase):
                 INPUT_ALLOW_PROTECTED_EDIT="true",
             )
             self.assertEqual(protect_ok.returncode, 0, msg=protect_ok.stderr + protect_ok.stdout)
+
+            # 3e. Action defaults (empty allow-test-edit) allow normal tests/ edits while enforcing
+            # base-pinned .anti-slop/config.json (lock_tests, exclude, ignore_rules).
+            (repo / "tests").mkdir()
+            (repo / "tests/test_sample.py").write_text("def test_one():\n    assert 1 == 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "tests/test_sample.py"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "Add normal test"], cwd=repo, check=True)
+            default_test_ok = _run_action(repo, INPUT_ALLOW_TEST_EDIT="")
+            self.assertEqual(default_test_ok.returncode, 0, msg=default_test_ok.stderr + default_test_ok.stdout)
+            explicit_lock = _run_action(repo, INPUT_ALLOW_TEST_EDIT="", INPUT_LOCK_TESTS="true")
+            self.assertEqual(explicit_lock.returncode, 1, msg=explicit_lock.stdout)
+            self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", explicit_lock.stderr)
+
+            (repo / ".anti-slop/config.json").write_text(
+                json.dumps({"lock_tests": True, "ignore_rules": ["DIFF-SUPPRESSION"]}),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", ".anti-slop/config.json"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "Add repo config"], cwd=repo, check=True)
+            (repo / "tests/test_sample.py").write_text("def test_one():\n    assert 2 == 2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "tests/test_sample.py"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "Edit test under config lock"], cwd=repo, check=True)
+            cfg_locked = _run_action(repo, INPUT_ALLOW_TEST_EDIT="")
+            self.assertEqual(cfg_locked.returncode, 1, msg=cfg_locked.stdout)
+            self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", cfg_locked.stderr)
+            cfg_overridden = _run_action(repo, INPUT_ALLOW_TEST_EDIT="true")
+            self.assertEqual(cfg_overridden.returncode, 0, msg=cfg_overridden.stderr + cfg_overridden.stdout)
 
             # 4. Validate workflow tests Python 3.11-3.13 matrix, Node 24, and dogfoods `uses: ./`.
             wf_text = (REPO_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
@@ -914,6 +942,16 @@ class HookInstallerTests(unittest.TestCase):
         self.assertEqual(
             codex_data["hooks"]["PostToolUse"][0]["hooks"][0]["command"],
             "anti-slop-hook --harness codex --no-budget --require-session || exit 2",
+        )
+
+        # 4. --install --lock-tests wires explicit --lock-tests into installed hook commands.
+        proc_lock = self._run_installer("--install", "claude", "--lock-tests", with_installed_script_on_path=True)
+        self.assertEqual(proc_lock.returncode, 0, msg=proc_lock.stderr)
+        locked_claude = json.loads(claude_cfg.read_text(encoding="utf-8"))
+        locked_stop = locked_claude["hooks"]["Stop"][0]["hooks"][0]["command"]
+        self.assertEqual(
+            locked_stop,
+            "anti-slop-hook --harness claude --no-budget --require-session --lock-tests || exit 2",
         )
 
     def test_install_refuses_to_overwrite_malformed_json(self) -> None:

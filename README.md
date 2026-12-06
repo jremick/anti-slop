@@ -87,10 +87,10 @@ The Action reads policy and lock files from the resolved base commit, so it need
     persist-credentials: false
 - uses: jremick/anti-slop@v1.0.0-rc.1
   with:
-    allow-test-edit: "true"
     no-budget: "true"
     check-pr-body: "true"
-    # Optional opt-ins:
+    # Optional opt-ins (or configure per-repo in .anti-slop/config.json):
+    # lock-tests: "true"
     # structural: "true"
     # explain: "true"
     # learned-rules: ".anti-slop/learned/rules.json"
@@ -142,7 +142,7 @@ All 8 direct `anti-slop-*` console scripts remain installed in `pyproject.toml` 
 
 Run `anti-slop` alongside your existing linter, type checker, and security scanner.
 
-- **Blocking diff checks** flag skipped or focused tests (`@pytest.mark.skip`, `it.only`, `fit`, `.todo`, pytest collection/config deselection), unauthorized edits to `tests/`, unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or broken repo paths in Markdown docs.
+- **Blocking diff checks** flag skipped or focused tests (`@pytest.mark.skip`, `it.only`, `fit`, `.todo`, pytest collection/config deselection), unauthorized edits to human-locked specs/decisions/invariant paths (`DIFF-PROTECTED-PATH`), optional strict `tests/` directory locks (`--lock-tests` or `<repo>/.anti-slop/config.json`), broad silent error catches, bare lint/type suppressions without a reason, leftover debuggers, unfinished `TODO`/`NotImplementedError` stubs, hardcoded local workstation paths, and AI chatbot filler or newly added broken repo paths in Markdown docs. Repositories can customize `lock_tests`, `exclude` globs, `protected_paths`, `ignore_rules` (never `DIFF-PROTECTED-PATH`), and budgets in human-owned `<repo>/.anti-slop/config.json`.
 - **Plain-English review warnings** flag assertion-free or over-mocked test theater, silent fallback defaults hiding failures or missing secrets, newly introduced duplicate blocks, dead compatibility shims, newly added commented-out code traps (while keeping short 1–2 line `# INVARIANT:` notes), and functions or files crossing size thresholds on changed lines. Additional checks cover unrequested cross-module sprawl, runtime circular imports, single-implementation wrappers, and scattered raw env-var reads.
 - **Spec audits** compare a patch and its summary against supplied requirements. Check findings against their cited lines.
 - **Optional rule packs** add project-specific checks. The core standard stays pinned at 298 words; the optional library ships six curated packs with examples and explicit exclusions. [Rule library](library/README.md)

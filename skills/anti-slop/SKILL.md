@@ -68,10 +68,10 @@ Before reporting a bug fix or feature complete, verify behavior at the highest f
 - `anti-slop review --json` (or `--base origin/main`, `--markdown`, `--protect-path <glob>`)
 - `anti-slop audit --spec-file <spec> --json` (or `--print-prompt`, `--from-response <file>`, `--auditor-cmd`)
 - `anti-slop verify --json` (or `--cmd "..."`, `--start "..." --http-get ...`, `--check-checksum`, `--markdown`)
-- `anti-slop diff --diff - --no-budget` (supports `--protect-path <glob>` and `<repo>/.anti-slop/protected-paths.json`)
+- `anti-slop diff --diff - --no-budget` (supports `--protect-path <glob>`, `--lock-tests`, `--exclude <glob>`, and `<repo>/.anti-slop/config.json` / `protected-paths.json`)
 - `anti-slop mutate --test-cmd "pytest -q" --json` (supports Python and JS/TS, e.g. `node --test`)
 - `anti-slop learn library list` / `show <id>` / `enable <id> --by <human> --dry-run`
 - `anti-slop learn capture|propose|verify|approve|retire|list|mine`
-- `anti-slop hook --install claude|antigravity|codex --dry-run`
+- `anti-slop hook --install claude|antigravity|codex --dry-run` (allows normal `tests/` edits by default; add `--lock-tests` to lock all of `tests/`)
 - `anti-slop skill show` / `anti-slop skill install claude|antigravity|codex --dry-run`
 - `anti-slop api <config.json>`

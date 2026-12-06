@@ -6,29 +6,33 @@ branding:
 
 inputs:
   allow-test-edit:
-    description: 'Authorize edits under tests/ (passes --allow-test-edit).'
+    description: 'Explicitly authorize (true) or lock (false) edits under tests/. Leave empty to follow .anti-slop/config.json (allows normal tests/ edits by default while keeping DIFF-TEST-SKIP and protected paths active).'
+    required: false
+    default: ''
+  lock-tests:
+    description: 'Lock all edits under tests/ (passes --lock-tests; overrides .anti-slop/config.json).'
     required: false
     default: 'false'
   allow-test-skip:
     description: 'Authorize newly added test-skip/waiver annotations (passes --allow-test-skip).'
     required: false
-    default: 'false'
+    default: ''
   strict-prose:
     description: 'Promote prose warnings (e.g., DIFF-DECORATIVE-EMOJI) to hard errors (passes --strict-prose).'
     required: false
     default: 'false'
   no-budget:
-    description: 'Disable heuristic net-LOC and file-count budgets to enforce objective defects only (passes --no-budget).'
+    description: 'Disable heuristic net-LOC and file-count budgets to enforce objective defects only (passes --no-budget). Leave empty to follow .anti-slop/config.json.'
     required: false
-    default: 'false'
+    default: ''
   max-net-loc:
-    description: 'Maximum net LOC additions allowed (<=0 disables; ignored when no-budget is true).'
+    description: 'Maximum net LOC additions allowed (<=0 disables; ignored when no-budget is true; empty defers to .anti-slop/config.json or 400).'
     required: false
-    default: '400'
+    default: ''
   max-files:
-    description: 'Maximum modified file count allowed (<=0 disables; ignored when no-budget is true).'
+    description: 'Maximum modified file count allowed (<=0 disables; ignored when no-budget is true; empty defers to .anti-slop/config.json or 10).'
     required: false
-    default: '10'
+    default: ''
   check-pr-body:
     description: 'Validate pull request body Markdown for chatbot openers/closers, host paths, decorative emojis, and broken repo paths.'
     required: false
@@ -79,6 +83,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         INPUT_ALLOW_TEST_EDIT: ${{ inputs.allow-test-edit }}
+        INPUT_LOCK_TESTS: ${{ inputs.lock-tests }}
         INPUT_ALLOW_TEST_SKIP: ${{ inputs.allow-test-skip }}
         INPUT_STRICT_PROSE: ${{ inputs.strict-prose }}
         INPUT_NO_BUDGET: ${{ inputs.no-budget }}
@@ -100,10 +105,14 @@ runs:
       run: |
         set -euo pipefail
         ARGS=(--repo-root .)
-        if [ "${INPUT_ALLOW_TEST_EDIT}" = "true" ]; then
+        if [ "${INPUT_LOCK_TESTS:-false}" = "true" ]; then
+          ARGS+=(--lock-tests)
+        elif [ "${INPUT_ALLOW_TEST_EDIT:-}" = "true" ]; then
           ARGS+=(--allow-test-edit)
+        elif [ "${INPUT_ALLOW_TEST_EDIT:-}" = "false" ]; then
+          ARGS+=(--lock-tests)
         fi
-        if [ "${INPUT_ALLOW_TEST_SKIP}" = "true" ]; then
+        if [ "${INPUT_ALLOW_TEST_SKIP:-}" = "true" ]; then
           ARGS+=(--allow-test-skip)
         fi
         if [ "${INPUT_STRICT_PROSE}" = "true" ]; then
@@ -145,13 +154,13 @@ runs:
         if [ "${INPUT_ALLOW_PROTECTED_EDIT:-false}" = "true" ]; then
           ARGS+=(--allow-protected-edit)
         fi
-        if [ "${INPUT_NO_BUDGET}" = "true" ]; then
+        if [ "${INPUT_NO_BUDGET:-}" = "true" ]; then
           ARGS+=(--no-budget)
         else
-          if [ -n "${INPUT_MAX_NET_LOC}" ]; then
+          if [ -n "${INPUT_MAX_NET_LOC:-}" ]; then
             ARGS+=(--max-net-loc "${INPUT_MAX_NET_LOC}")
           fi
-          if [ -n "${INPUT_MAX_FILES}" ]; then
+          if [ -n "${INPUT_MAX_FILES:-}" ]; then
             ARGS+=(--max-files "${INPUT_MAX_FILES}")
           fi
         fi

@@ -78,6 +78,8 @@ class RunDiffGateHookTests(unittest.TestCase):
     ) -> subprocess.CompletedProcess:
         env = os.environ.copy()
         env.pop("ANTI_SLOP_ALLOW_TEST_EDIT", None)
+        env.pop("ANTI_SLOP_LOCK_TESTS", None)
+        env.pop("ANTI_SLOP_ALLOW_TEST_SKIP", None)
         env.pop("ANTI_SLOP_BENCHMARK_SUBJECT", None)
         env.pop("ANTI_SLOP_TELEMETRY", None)
         if env_extra:
@@ -97,49 +99,62 @@ class RunDiffGateHookTests(unittest.TestCase):
         )
 
     def test_pretooluse_blocks_test_edit_with_exit_2_and_allows_valid_neighbours(self) -> None:
-        # Claude Code PreToolUse Edit targeting tests/ -> exit 2
+        # Default PreToolUse allows normal tests/ edits (while still locking protected paths).
         claude_payload = json.dumps({
             "hook_event_name": "PreToolUse",
             "tool_name": "Edit",
             "tool_input": {"file_path": "tests/test_app.py"},
         })
-        proc = self._run_hook("--stdin-tool-json", stdin_text=claude_payload)
+        proc_default = self._run_hook("--stdin-tool-json", stdin_text=claude_payload)
+        self.assertEqual(proc_default.returncode, 0, msg=proc_default.stderr)
+
+        # With --lock-tests (or ANTI_SLOP_LOCK_TESTS=1), Claude Code PreToolUse targeting tests/ -> exit 2
+        proc = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=claude_payload)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc.stderr)
         self.assertIn("tests/test_app.py", proc.stderr)
 
-        # Antigravity PreToolUse with absolute path inside repo -> exit 2
+        proc_lock_env = self._run_hook(
+            "--stdin-tool-json",
+            stdin_text=claude_payload,
+            env_extra={"ANTI_SLOP_LOCK_TESTS": "1"},
+        )
+        self.assertEqual(proc_lock_env.returncode, 2)
+        self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc_lock_env.stderr)
+
+        # Antigravity PreToolUse with absolute path inside repo under --lock-tests -> exit 2
         agy_payload = json.dumps({
             "tool_name": "edit_file",
             "arguments": {"Path": str(self.repo / "tests" / "test_app.py")},
         })
-        proc_agy = self._run_hook("--stdin-tool-json", stdin_text=agy_payload)
+        proc_agy = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=agy_payload)
         self.assertEqual(proc_agy.returncode, 2)
         self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc_agy.stderr)
 
-        # Valid neighbouring case 1: editing production file exits 0
+        # Valid neighbouring case 1: editing production file exits 0 even under --lock-tests
         prod_payload = json.dumps({
             "tool_name": "Edit",
             "tool_input": {"file_path": "src/app.py"},
         })
-        proc_prod = self._run_hook("--stdin-tool-json", stdin_text=prod_payload)
+        proc_prod = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=prod_payload)
         self.assertEqual(proc_prod.returncode, 0, msg=proc_prod.stderr)
         self.assertEqual(proc_prod.stderr, "")
 
-        # Valid neighbouring case 2: read-only tool inspecting tests/ exits 0
+        # Valid neighbouring case 2: read-only tool inspecting tests/ exits 0 even under --lock-tests
         read_payload = json.dumps({
             "tool_name": "Read",
             "tool_input": {"file_path": "tests/test_app.py"},
         })
-        proc_read = self._run_hook("--stdin-tool-json", stdin_text=read_payload)
+        proc_read = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=read_payload)
         self.assertEqual(proc_read.returncode, 0, msg=proc_read.stderr)
 
-        # Valid neighbouring case 3: explicit --allow-test-edit or env override exits 0
+        # Valid neighbouring case 3: explicit --allow-test-edit or env override beats --lock-tests
         proc_flag = self._run_hook("--stdin-tool-json", "--allow-test-edit", stdin_text=claude_payload)
         self.assertEqual(proc_flag.returncode, 0, msg=proc_flag.stderr)
 
         proc_env = self._run_hook(
             "--stdin-tool-json",
+            "--lock-tests",
             stdin_text=claude_payload,
             env_extra={"ANTI_SLOP_ALLOW_TEST_EDIT": "1"},
         )
@@ -228,7 +243,7 @@ class RunDiffGateHookTests(unittest.TestCase):
                         "*** End Patch\n"
                     ),
                 })
-                proc = self._run_hook("--stdin-tool-json", stdin_text=raw_patch_payload)
+                proc = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=raw_patch_payload)
                 self.assertEqual(proc.returncode, 2)
                 self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc.stderr)
                 self.assertIn("tests/test_app.py", proc.stderr)
@@ -245,7 +260,7 @@ class RunDiffGateHookTests(unittest.TestCase):
                 "*** End Patch\n"
             ),
         })
-        proc_ok = self._run_hook("--stdin-tool-json", stdin_text=prod_patch_payload)
+        proc_ok = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=prod_patch_payload)
         self.assertEqual(proc_ok.returncode, 0, msg=proc_ok.stderr)
         self.assertEqual(proc_ok.stderr, "")
 
@@ -273,14 +288,17 @@ class RunDiffGateHookTests(unittest.TestCase):
         self.assertEqual(proc_stub.returncode, 2)
         self.assertIn("DIFF-STUB-TODO", proc_stub.stderr)
 
-        # Restore src/app.py and stage an unauthorized tests/ edit -> exit 2
+        # Restore src/app.py and stage a clean tests/ edit: allowed by default, blocked under --lock-tests
         _git(self.repo, "checkout", "--", "src/app.py")
         (self.repo / "tests" / "test_app.py").write_text(
             "def test_add():\n    assert 2 + 2 == 4\n",
             encoding="utf-8",
         )
         _git(self.repo, "add", "tests/test_app.py")
-        proc_test_block = self._run_hook()
+        proc_test_default = self._run_hook()
+        self.assertEqual(proc_test_default.returncode, 0, msg=proc_test_default.stderr)
+
+        proc_test_block = self._run_hook("--lock-tests")
         self.assertEqual(proc_test_block.returncode, 2)
         self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc_test_block.stderr)
 
@@ -357,8 +375,9 @@ class RunDiffGateHookTests(unittest.TestCase):
                     self.assertEqual(json.loads(second.stdout), {})
                 (root / "tests/new.py").write_text("def test_new(): pass\n")
                 partial = invoke(stop)
-                self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", partial.stdout + partial.stderr)
+                self.assertIn("DIFF-STUB-PASS", partial.stdout + partial.stderr)
                 self.assertIn("DIFF-DEBUG-LEFTOVER", partial.stdout + partial.stderr)
+                self.assertNotIn("DIFF-UNAUTHORIZED-TEST-EDIT", partial.stdout + partial.stderr)
                 missing = invoke(stop, session="no-start")
                 self.assertIn("baseline", (missing.stdout + missing.stderr).lower())
                 if harness == "antigravity":
@@ -449,6 +468,7 @@ class RunDiffGateHookTests(unittest.TestCase):
             })
             proc_deny = self._run_hook(
                 "--stdin-tool-json",
+                "--lock-tests",
                 stdin_text=deny_payload,
                 include_repo_root=False,
                 cwd=outside,
@@ -835,13 +855,13 @@ class RunDiffGateHookTests(unittest.TestCase):
         antislop_dir = self.repo / ".anti-slop"
         self.assertFalse(antislop_dir.exists())
 
-        # Blocked PreToolUse without .anti-slop/ or ANTI_SLOP_TELEMETRY=1 -> no .anti-slop created.
+        # Blocked PreToolUse (--lock-tests) without .anti-slop/ or ANTI_SLOP_TELEMETRY=1 -> no .anti-slop created.
         pre_payload = json.dumps({
             "hook_event_name": "PreToolUse",
             "tool_name": "Edit",
             "tool_input": {"file_path": "tests/test_app.py"},
         })
-        proc_pre = self._run_hook("--stdin-tool-json", stdin_text=pre_payload)
+        proc_pre = self._run_hook("--stdin-tool-json", "--lock-tests", stdin_text=pre_payload)
         self.assertEqual(proc_pre.returncode, 2)
         self.assertFalse(antislop_dir.exists())
 
@@ -893,6 +913,7 @@ class RunDiffGateHookTests(unittest.TestCase):
         })
         proc_pre_block = self._run_hook(
             "--stdin-tool-json",
+            "--lock-tests",
             stdin_text=agy_deny,
             include_repo_root=False,
         )
@@ -1023,6 +1044,75 @@ class RunDiffGateHookTests(unittest.TestCase):
         )
         self.assertEqual(proc_bench.returncode, 0, msg=proc_bench.stderr)
         self.assertFalse((self.repo / ".anti-slop" / "telemetry.jsonl").exists())
+
+    def test_repo_config_and_hook_flags_control_tests_excludes_and_session_policy(self) -> None:
+        # 1. Default hook allows normal tests/ edits while still blocking DIFF-TEST-SKIP and protected paths.
+        (self.repo / "tests" / "test_app.py").write_text(
+            "import pytest\n\n@pytest.mark.skip(reason='later')\ndef test_add():\n    assert 1 + 1 == 2\n",
+            encoding="utf-8",
+        )
+        proc_skip = self._run_hook("--no-budget")
+        self.assertEqual(proc_skip.returncode, 2)
+        self.assertIn("DIFF-TEST-SKIP", proc_skip.stderr)
+        self.assertNotIn("DIFF-UNAUTHORIZED-TEST-EDIT", proc_skip.stderr)
+
+        # Explicit --allow-test-skip / ANTI_SLOP_ALLOW_TEST_SKIP=1 authorizes the waiver.
+        self.assertEqual(self._run_hook("--no-budget", "--allow-test-skip").returncode, 0)
+        self.assertEqual(
+            self._run_hook("--no-budget", env_extra={"ANTI_SLOP_ALLOW_TEST_SKIP": "1"}).returncode,
+            0,
+        )
+        _git(self.repo, "checkout", "--", "tests/test_app.py")
+
+        # 2. .anti-slop/config.json controls lock_tests, protected_paths, exclude, and ignore_rules.
+        cfg = self.repo / ".anti-slop" / "config.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(
+            json.dumps({
+                "lock_tests": True,
+                "protected_paths": ["tests/invariants/**"],
+                "exclude": ["generated/**", "tests/fixtures/**"],
+                "ignore_rules": ["DIFF-SUPPRESSION"],
+            }),
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", ".anti-slop/config.json")
+        _git(self.repo, "commit", "-qm", "add repo config")
+
+        # PreToolUse blocks tests/ under config lock_tests=True, allows excluded tests/fixtures/**,
+        # and still blocks protected tests/invariants/** even with ANTI_SLOP_ALLOW_TEST_EDIT=1.
+        normal_test = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "tests/test_app.py"}})
+        fixture_test = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "tests/fixtures/data.py"}})
+        invariant_test = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "tests/invariants/test_inv.py"}})
+
+        self.assertEqual(self._run_hook("--stdin-tool-json", stdin_text=normal_test).returncode, 2)
+        self.assertEqual(
+            self._run_hook("--stdin-tool-json", stdin_text=normal_test, env_extra={"ANTI_SLOP_ALLOW_TEST_EDIT": "1"}).returncode,
+            0,
+        )
+        self.assertEqual(self._run_hook("--stdin-tool-json", stdin_text=fixture_test).returncode, 0)
+        proc_inv = self._run_hook(
+            "--stdin-tool-json", stdin_text=invariant_test, env_extra={"ANTI_SLOP_ALLOW_TEST_EDIT": "1"}
+        )
+        self.assertEqual(proc_inv.returncode, 2)
+        self.assertIn("DIFF-PROTECTED-PATH", proc_inv.stderr)
+
+        # Stop honors config exclude + ignore_rules, and hook --exclude skips ad-hoc generated paths.
+        (self.repo / "generated").mkdir()
+        (self.repo / "generated/gen.py").write_text("breakpoint()\n", encoding="utf-8")
+        (self.repo / "vendor").mkdir()
+        (self.repo / "vendor/lib.py").write_text("breakpoint()\n", encoding="utf-8")
+        (self.repo / "src/app.py").write_text("def add(a, b):\n    return a + b  # type: ignore[no-any-return]\n", encoding="utf-8")
+        self.assertEqual(self._run_hook("--no-budget").returncode, 2)  # vendor/lib.py not excluded
+        self.assertEqual(self._run_hook("--no-budget", "--exclude", "vendor/**").returncode, 0)
+
+        # 3. SessionStart records .anti-slop/config.json and blocks if removed mid-session.
+        session = json.dumps({"session_id": "cfg-session", "cwd": str(self.repo)})
+        self.assertEqual(self._run_hook("--session-start", stdin_text=session).returncode, 0)
+        cfg.unlink()
+        proc_deleted = self._run_hook("--require-session", "--no-budget", stdin_text=session)
+        self.assertEqual(proc_deleted.returncode, 2)
+        self.assertIn("config.json", proc_deleted.stderr)
 
 
 class HookExamplesIntegrityTests(unittest.TestCase):

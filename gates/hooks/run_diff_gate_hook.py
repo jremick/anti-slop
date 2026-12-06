@@ -5,9 +5,12 @@ Works both per-repository and as a global user hook across Claude Code,
 Antigravity, and Codex CLI with zero external dependencies (stdlib Python only):
 
   1. PreToolUse (`--stdin-tool-json`): reads a Claude Code, Codex, or
-     Antigravity JSON tool-invocation payload on stdin and blocks unauthorized
-     edits under `tests/` unless `--allow-test-edit` or
-     `ANTI_SLOP_ALLOW_TEST_EDIT=1` is set.
+     Antigravity JSON tool-invocation payload on stdin and blocks edits to
+     protected paths (`.anti-slop/**`, `.anti-slop/protected-paths.json`,
+     `.anti-slop/config.json` `protected_paths`, `--protect-path`), plus
+     optional edits under `tests/` when `--lock-tests`,
+     `ANTI_SLOP_LOCK_TESTS=1`, or `.anti-slop/config.json` `lock_tests=true`
+     is active (overridden by `--allow-test-edit` or `ANTI_SLOP_ALLOW_TEST_EDIT=1`).
   2. Stop / post-edit diff gate (default): resolves the git repository root
      from `--repo-root` or stdin JSON (`cwd` / `workspacePaths[0]`), collects
      the session diff including commits and non-ignored untracked files, and runs `gates/diff_check.py`.
@@ -465,9 +468,10 @@ def _run_pretooluse_detailed(
     raw_json: str,
     *,
     repo_root: Path,
-    allow_test_edit: bool = False,
+    allow_test_edit: Optional[bool] = None,
     allow_protected_edit: bool = False,
     protect_paths: Optional[Sequence[str]] = None,
+    excludes: Optional[Sequence[str]] = None,
     learned_rules: Optional[str | Path] = None,
     baseline: str | None = None,
 ) -> Tuple[int, str, Dict[str, Any]]:
@@ -489,13 +493,23 @@ def _run_pretooluse_detailed(
     dc = _import_diff_check()
     protected_compiled: List[Tuple[str, re.Pattern[str]]] = []
     try:
-        protected_globs, _ = dc.validate_worktree_policy(
+        repo_config, protected_globs, _ = dc.load_worktree_policy(
             repo_root, learned_rules=learned_rules, baseline=baseline, protect_paths=protect_paths,
         )
         if not allow_protected_edit:
             protected_compiled = dc._compile_protected_patterns(protected_globs)
+        merged_excludes = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(excludes or [])))
+        exclude_patterns = dc._compile_exclude_patterns(merged_excludes)
     except (ValueError, OSError) as exc:
         return 2, f"[anti-slop hook] Policy error: {exc}", empty_meta
+
+    ignored_codes = set(repo_config.get("ignore_rules") or [])
+    if allow_test_edit is not None:
+        effective_allow_test_edit = allow_test_edit
+    elif "DIFF-UNAUTHORIZED-TEST-EDIT" in ignored_codes:
+        effective_allow_test_edit = True
+    else:
+        effective_allow_test_edit = not bool(repo_config.get("lock_tests", False))
 
     blocked_protected: List[Tuple[str, str]] = []
     blocked_tests: List[str] = []
@@ -510,7 +524,12 @@ def _run_pretooluse_detailed(
             matched_glob = dc.match_protected_path("./" + norm, protected_compiled)
             if matched_glob is not None and not any(p == norm for p, _ in blocked_protected):
                 blocked_protected.append((norm, matched_glob))
-        if not allow_test_edit and _is_test_path(norm) and norm not in blocked_tests:
+        if (
+            not effective_allow_test_edit
+            and _is_test_path(norm)
+            and not dc._is_excluded_path(norm, exclude_patterns)
+            and norm not in blocked_tests
+        ):
             blocked_tests.append(norm)
 
     if blocked_protected or blocked_tests:
@@ -541,22 +560,28 @@ def run_pretooluse_check(
     raw_json: str,
     *,
     repo_root: Path,
-    allow_test_edit: bool = False,
+    allow_test_edit: Optional[bool] = None,
     allow_protected_edit: bool = False,
     protect_paths: Optional[Sequence[str]] = None,
+    excludes: Optional[Sequence[str]] = None,
 ) -> Tuple[int, str]:
-    """Inspect PreToolUse stdin JSON and block unauthorized test or protected-path edits with code 2."""
+    """Inspect PreToolUse stdin JSON and block protected-path or locked test edits with code 2."""
     code, message, _ = _run_pretooluse_detailed(
         raw_json,
         repo_root=repo_root,
         allow_test_edit=allow_test_edit,
         allow_protected_edit=allow_protected_edit,
         protect_paths=protect_paths,
+        excludes=excludes,
     )
     return code, message
 
 
-SESSION_POLICIES = (".anti-slop/protected-paths.json", ".anti-slop/learned/rules.json")
+SESSION_POLICIES = (
+    ".anti-slop/config.json",
+    ".anti-slop/protected-paths.json",
+    ".anti-slop/learned/rules.json",
+)
 
 
 def _session_baseline(root: Path, harness: str, session_id: str, *, start: bool) -> str:
@@ -616,9 +641,11 @@ def _run_diff_gate_detailed(
     diff_text: Optional[str] = None,
     baseline: str | None = None,
     staged_only: bool = False,
-    allow_test_edit: bool = False,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
     allow_protected_edit: bool = False,
     protect_paths: Optional[Sequence[str]] = None,
+    excludes: Optional[Sequence[str]] = None,
     no_budget: bool = False,
     max_net_loc: Optional[int] = None,
     max_files: Optional[int] = None,
@@ -660,14 +687,22 @@ def _run_diff_gate_detailed(
         str(repo_root),
         "--json",
     ]
-    if allow_test_edit:
+    if allow_test_edit is True:
         cmd.append("--allow-test-edit")
+    elif allow_test_edit is False:
+        cmd.append("--lock-tests")
+    if allow_test_skip is True:
+        cmd.append("--allow-test-skip")
     if allow_protected_edit:
         cmd.append("--allow-protected-edit")
     if protect_paths:
         for pat in protect_paths:
             if str(pat).strip():
                 cmd.extend(["--protect-path", str(pat).strip()])
+    if excludes:
+        for pat in excludes:
+            if str(pat).strip():
+                cmd.extend(["--exclude", str(pat).strip()])
     if no_budget:
         cmd.append("--no-budget")
     else:
@@ -731,9 +766,11 @@ def run_diff_gate(
     repo_root: Path,
     diff_text: Optional[str] = None,
     staged_only: bool = False,
-    allow_test_edit: bool = False,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
     allow_protected_edit: bool = False,
     protect_paths: Optional[Sequence[str]] = None,
+    excludes: Optional[Sequence[str]] = None,
     no_budget: bool = False,
     max_net_loc: Optional[int] = None,
     max_files: Optional[int] = None,
@@ -745,8 +782,10 @@ def run_diff_gate(
         diff_text=diff_text,
         staged_only=staged_only,
         allow_test_edit=allow_test_edit,
+        allow_test_skip=allow_test_skip,
         allow_protected_edit=allow_protected_edit,
         protect_paths=protect_paths,
+        excludes=excludes,
         no_budget=no_budget,
         max_net_loc=max_net_loc,
         max_files=max_files,
@@ -921,11 +960,12 @@ def _merge_install_config(
     *,
     base_cmd: str,
     allow_test_edit: bool = False,
+    lock_tests: bool = False,
 ) -> Tuple[Dict[str, Any], bool]:
     """Return (updated_config, changed) for target CLI without mutating existing."""
     updated: Dict[str, Any] = copy.deepcopy(existing)
     command = f"{base_cmd} --harness {target}"
-    suffix = " --allow-test-edit" if allow_test_edit else ""
+    suffix = " --lock-tests" if lock_tests else (" --allow-test-edit" if allow_test_edit else "")
     # An interpreter or console script removed after installation must also block.
     start_cmd = f"{command} --session-start || exit 2"
     pre_cmd = f"{command} --stdin-tool-json --require-session{suffix} || exit 2"
@@ -1053,6 +1093,7 @@ def install_hook(
     *,
     dry_run: bool = False,
     allow_test_edit: bool = False,
+    lock_tests: bool = False,
     home: Optional[Path] = None,
     base_cmd: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -1099,6 +1140,7 @@ def install_hook(
             existing_data,
             base_cmd=resolved_cmd,
             allow_test_edit=allow_test_edit,
+            lock_tests=lock_tests,
         )
     except ValueError as exc:
         return {
@@ -1138,11 +1180,18 @@ def install_hook(
     }
 
 
-def _run_install_cli(target: str, *, dry_run: bool, allow_test_edit: bool) -> int:
+def _run_install_cli(
+    target: str,
+    *,
+    dry_run: bool,
+    allow_test_edit: bool,
+    lock_tests: bool = False,
+) -> int:
     res = install_hook(
         target,
         dry_run=dry_run,
         allow_test_edit=allow_test_edit,
+        lock_tests=lock_tests,
     )
     if not res["ok"]:
         print(f"[anti-slop hook] {res['error']}", file=sys.stderr)
@@ -1236,7 +1285,7 @@ def _run(argv: Optional[Sequence[str]]) -> int:
     parser.add_argument(
         "--stdin-tool-json",
         action="store_true",
-        help="PreToolUse mode: read tool-invocation JSON from stdin and block unauthorized tests/ edits.",
+        help="PreToolUse mode: read tool-invocation JSON from stdin and block protected-path or locked tests/ edits.",
     )
     parser.add_argument("--session-start", action="store_true", help="Capture the starting Git revision for the harness session.")
     parser.add_argument("--require-session", action="store_true", help="Block when the harness session ID or its starting revision is missing.")
@@ -1250,10 +1299,34 @@ def _run(argv: Optional[Sequence[str]]) -> int:
         action="store_true",
         help="Inspect only staged git changes (`git diff --cached`) instead of staged + unstaged.",
     )
-    parser.add_argument(
+    test_edit_group = parser.add_mutually_exclusive_group()
+    test_edit_group.add_argument(
         "--allow-test-edit",
+        dest="test_edit_mode",
+        action="store_const",
+        const="allow",
+        default=None,
+        help="Explicitly authorize edits under tests/ (overrides --lock-tests or .anti-slop/config.json; also ANTI_SLOP_ALLOW_TEST_EDIT=1).",
+    )
+    test_edit_group.add_argument(
+        "--lock-tests",
+        dest="test_edit_mode",
+        action="store_const",
+        const="lock",
+        help="Block all edits under tests/ (DIFF-UNAUTHORIZED-TEST-EDIT; also ANTI_SLOP_LOCK_TESTS=1 or .anti-slop/config.json lock_tests=true).",
+    )
+    parser.add_argument(
+        "--allow-test-skip",
         action="store_true",
-        help="Authorize edits under tests/ (also enabled via ANTI_SLOP_ALLOW_TEST_EDIT=1).",
+        help="Authorize newly added test-skip/waiver annotations (also enabled via ANTI_SLOP_ALLOW_TEST_SKIP=1).",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        dest="excludes",
+        metavar="GLOB",
+        help="Repeatable '**'-aware glob pattern for paths to skip (merged with .anti-slop/config.json exclude; never bypasses protected paths).",
     )
     parser.add_argument(
         "--protect-path",
@@ -1263,7 +1336,7 @@ def _run(argv: Optional[Sequence[str]]) -> int:
         metavar="GLOB",
         help=(
             "Repeatable glob pattern for protected specs, decisions, or invariant tests "
-            "(merged with <repo>/.anti-slop/protected-paths.json if present)."
+            "(merged with .anti-slop/protected-paths.json and .anti-slop/config.json if present)."
         ),
     )
     parser.add_argument(
@@ -1326,7 +1399,8 @@ def _run(argv: Optional[Sequence[str]]) -> int:
         return _run_install_cli(
             args.install,
             dry_run=args.dry_run,
-            allow_test_edit=args.allow_test_edit,
+            allow_test_edit=(args.test_edit_mode == "allow"),
+            lock_tests=(args.test_edit_mode == "lock"),
         )
 
     mode = "pretooluse" if args.stdin_tool_json else "stop"
@@ -1373,7 +1447,16 @@ def _run(argv: Optional[Sequence[str]]) -> int:
             print("{}")
         return _emit_result(harness=harness, mode=mode, code=0, message="")
 
-    allow_test_edit = args.allow_test_edit or _env_truthy("ANTI_SLOP_ALLOW_TEST_EDIT")
+    allow_test_edit: Optional[bool]
+    if args.test_edit_mode == "allow" or _env_truthy("ANTI_SLOP_ALLOW_TEST_EDIT"):
+        allow_test_edit = True
+    elif args.test_edit_mode == "lock" or _env_truthy("ANTI_SLOP_LOCK_TESTS"):
+        allow_test_edit = False
+    else:
+        allow_test_edit = None
+    allow_test_skip: Optional[bool] = (
+        True if (args.allow_test_skip or _env_truthy("ANTI_SLOP_ALLOW_TEST_SKIP")) else None
+    )
     allow_protected_edit = args.allow_protected_edit or _env_truthy("ANTI_SLOP_ALLOW_PROTECTED_EDIT")
 
     if args.stdin_tool_json:
@@ -1386,6 +1469,7 @@ def _run(argv: Optional[Sequence[str]]) -> int:
             allow_test_edit=allow_test_edit,
             allow_protected_edit=allow_protected_edit,
             protect_paths=args.protect_paths,
+            excludes=args.excludes,
         )
         if meta["ran"] and code in (0, 2):
             record_hook_telemetry(
@@ -1409,8 +1493,10 @@ def _run(argv: Optional[Sequence[str]]) -> int:
             staged_only=args.staged_only,
             baseline=baseline,
             allow_test_edit=allow_test_edit,
+            allow_test_skip=allow_test_skip,
             allow_protected_edit=allow_protected_edit,
             protect_paths=args.protect_paths,
+            excludes=args.excludes,
             no_budget=args.no_budget,
             max_net_loc=args.max_net_loc,
             max_files=args.max_files,

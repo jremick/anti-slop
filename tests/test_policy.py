@@ -9,6 +9,7 @@ import unittest
 from gates import diff_check
 
 SCRIPT = Path(diff_check.__file__)
+CONFIG = ".anti-slop/config.json"
 LOCK = ".anti-slop/protected-paths.json"
 RULES = ".anti-slop/learned/rules.json"
 
@@ -178,6 +179,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_missing_empty_and_malformed_existing_configs_abort_even_on_empty_diff(self):
         for rel, original, empty in [
+            (CONFIG, {"lock_tests": True}, {}),
             (LOCK, {"protected_paths": ["SPEC.md"]}, {"protected_paths": []}),
             (RULES, {"schema_version": 1, "next_id": 2, "rules": [{"id": "L-001", "status": "captured"}]},
              {"schema_version": 1, "next_id": 1, "rules": []}),
@@ -199,3 +201,57 @@ class PolicyTests(unittest.TestCase):
                     self.assertEqual(proc.returncode, 2, msg=proc.stderr + proc.stdout)
             path.write_text(json.dumps(original))
             self.git("add", rel)
+
+    def test_repo_config_validates_strictly_pins_to_base_and_cannot_disable_protected_paths(self):
+        cfg = self.root / CONFIG
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "tests").mkdir()
+        (self.root / "tests/test_core.py").write_text("def test_ok():\n    assert 1 == 1\n")
+        (self.root / "src").mkdir()
+        (self.root / "src/app.py").write_text("x = 1\n")
+        cfg.write_text(json.dumps({
+            "lock_tests": True,
+            "protected_paths": ["docs/spec.md"],
+            "exclude": ["generated/**"],
+        }))
+        self.git("add", ".")
+        self.git("commit", "-qm", "base config")
+        base = self.git("rev-parse", "HEAD")
+
+        # 1. Invalid config values (unknown key, wrong types, disabling DIFF-PROTECTED-PATH) abort with exit 2.
+        for bad_cfg in (
+            {"unknown_flag": True},
+            {"lock_tests": "yes"},
+            {"max_net_loc": True},
+            {"protected_paths": []},
+            {"ignore_rules": ["DIFF-PROTECTED-PATH"]},
+            {"ignore_rules": ["DIFF-NOT-A-REAL-CODE"]},
+        ):
+            with self.subTest(bad_cfg=bad_cfg):
+                cfg.write_text(json.dumps(bad_cfg))
+                proc = self.gate("--diff", "-")
+                self.assertEqual(proc.returncode, 2, msg=proc.stderr + proc.stdout)
+
+        # 2. PR commit weakening .anti-slop/config.json cannot weaken --base / --policy-base enforcement.
+        cfg.write_text(json.dumps({"lock_tests": False, "ignore_rules": ["DIFF-DEBUG-LEFTOVER"]}))
+        (self.root / "tests/test_core.py").write_text("def test_ok():\n    assert 2 == 2\n")
+        (self.root / "src/app.py").write_text("breakpoint()\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "attempt to weaken config")
+        rev = self.review("--base", base)
+        self.assertEqual(rev.returncode, 1, msg=rev.stdout + rev.stderr)
+        codes = {e["code"] for e in json.loads(rev.stdout)["errors"]}
+        self.assertIn("DIFF-PROTECTED-PATH", codes)
+        self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", codes)
+        self.assertIn("DIFF-DEBUG-LEFTOVER", codes)
+
+        # 3. Config exclude never bypasses DIFF-PROTECTED-PATH.
+        (self.root / "docs").mkdir()
+        (self.root / "docs/spec.md").write_text("# Spec\n")
+        cfg.write_text(json.dumps({"exclude": ["docs/**", ".anti-slop/**"], "protected_paths": ["docs/spec.md"]}))
+        self.git("add", ".")
+        self.git("commit", "-qm", "overlap exclude and protected")
+        (self.root / "docs/spec.md").write_text("# Spec v2\n")
+        patch = self.git("diff")
+        res = diff_check.check_diff(patch, repo_root=self.root)
+        self.assertIn("DIFF-PROTECTED-PATH", [e["code"] for e in res["errors"]])

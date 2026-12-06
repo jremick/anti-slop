@@ -144,16 +144,25 @@ class UnifiedCliAndSkillTests(unittest.TestCase):
         self.assertTrue(mut_data["ok"])
         self.assertGreater(mut_data["summary"]["killed"], 0)
 
-        # 5. hook
+        # 5. hook (allows normal tests/ edits by default; blocks under --lock-tests)
         hook_payload = json.dumps({
             "hook_event_name": "PreToolUse",
             "tool_name": "Edit",
             "tool_input": {"file_path": "tests/test_clean.py"},
         })
+        proc_hook_default = self._run_cli(
+            "hook",
+            "--repo-root", str(proj),
+            "--stdin-tool-json",
+            stdin_text=hook_payload,
+        )
+        self.assertEqual(proc_hook_default.returncode, 0, msg=proc_hook_default.stderr)
+
         proc_hook = self._run_cli(
             "hook",
             "--repo-root", str(proj),
             "--stdin-tool-json",
+            "--lock-tests",
             stdin_text=hook_payload,
         )
         self.assertEqual(proc_hook.returncode, 2, msg=proc_hook.stderr)

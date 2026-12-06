@@ -1605,6 +1605,144 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
             self.assertTrue(json.loads(proc.stdout)["ok"])
 
+    def test_modified_markdown_diff_scopes_broken_doc_paths_and_openers_to_added_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "src/app.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            # Existing doc has a pre-existing chatbot opener AND a pre-existing stale path.
+            doc = root / "docs/legacy.md"
+            doc.write_text(
+                "# Legacy Guide\n\n"
+                "Here is the legacy overview referencing `src/stale_missing.py`.\n\n"
+                "## Usage\n\n"
+                "Run `src/app.py`.\n"
+                "Updated note.\n",
+                encoding="utf-8",
+            )
+            # 1. Editing an unrelated line at the bottom passes cleanly in both disk and hunk-only modes.
+            clean_edit_diff = (
+                "diff --git a/docs/legacy.md b/docs/legacy.md\n"
+                "--- a/docs/legacy.md\n"
+                "+++ b/docs/legacy.md\n"
+                "@@ -5,3 +5,4 @@\n"
+                " ## Usage\n"
+                " \n"
+                " Run `src/app.py`.\n"
+                "+Updated note.\n"
+            )
+            res_disk = diff_check.check_diff(clean_edit_diff, repo_root=root, no_budget=True)
+            self.assertTrue(res_disk["ok"], msg=res_disk["errors"])
+
+            # Even when the stale path appears in hunk context lines without disk file, it does not false-positive.
+            context_stale_diff = (
+                "diff --git a/docs/unwritten.md b/docs/unwritten.md\n"
+                "--- a/docs/unwritten.md\n"
+                "+++ b/docs/unwritten.md\n"
+                "@@ -1,4 +1,5 @@\n"
+                " # Legacy Guide\n"
+                " \n"
+                " Here is the legacy overview referencing `src/stale_missing.py`.\n"
+                "+See `src/app.py` for details.\n"
+                " End.\n"
+            )
+            res_hunk_clean = diff_check.check_diff(context_stale_diff, repo_root=root, no_budget=True)
+            self.assertTrue(res_hunk_clean["ok"], msg=res_hunk_clean["errors"])
+
+            # 2. Adding a NEW broken path or NEW opener in a modified doc STILL blocks (disk & hunk-only).
+            doc.write_text(
+                "# Legacy Guide\n\n"
+                "Here is the legacy overview referencing `src/stale_missing.py`.\n\n"
+                "## Usage\n\n"
+                "Run `src/app.py`.\n"
+                "Also check `src/newly_broken.py`.\n",
+                encoding="utf-8",
+            )
+            bad_edit_diff = (
+                "diff --git a/docs/legacy.md b/docs/legacy.md\n"
+                "--- a/docs/legacy.md\n"
+                "+++ b/docs/legacy.md\n"
+                "@@ -5,3 +5,4 @@\n"
+                " ## Usage\n"
+                " \n"
+                " Run `src/app.py`.\n"
+                "+Also check `src/newly_broken.py`.\n"
+            )
+            res_bad_disk = diff_check.check_diff(bad_edit_diff, repo_root=root, no_budget=True)
+            self.assertFalse(res_bad_disk["ok"])
+            self.assertEqual([e["code"] for e in res_bad_disk["errors"]], ["DIFF-BROKEN-DOC-PATH"])
+            self.assertIn("src/newly_broken.py", res_bad_disk["errors"][0]["message"])
+
+            bad_hunk_diff = bad_edit_diff.replace("docs/legacy.md", "docs/hunk_only.md")
+            res_bad_hunk = diff_check.check_diff(bad_hunk_diff, repo_root=root, no_budget=True)
+            self.assertFalse(res_bad_hunk["ok"])
+            self.assertEqual([e["code"] for e in res_bad_hunk["errors"]], ["DIFF-BROKEN-DOC-PATH"])
+            self.assertEqual(res_bad_hunk["errors"][0]["line"], 8)
+
+            # 3. Whole-file check_files mode still reports pre-existing issues across the full file.
+            res_whole = diff_check.check_files(["docs/legacy.md"], repo_root=root, no_budget=True)
+            self.assertFalse(res_whole["ok"])
+            self.assertIn("DIFF-CHATBOT-OPENER", _codes(res_whole["errors"]))
+            self.assertIn("DIFF-BROKEN-DOC-PATH", _codes(res_whole["errors"]))
+
+    def test_repo_config_controls_lock_tests_exclude_ignore_rules_and_budgets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".anti-slop").mkdir()
+            (root / ".anti-slop/config.json").write_text(
+                json.dumps({
+                    "lock_tests": True,
+                    "exclude": ["generated/**"],
+                    "ignore_rules": ["DIFF-SUPPRESSION"],
+                    "no_budget": True,
+                }),
+                encoding="utf-8",
+            )
+            diff_text = (
+                "diff --git a/src/app.py b/src/app.py\n"
+                "--- /dev/null\n"
+                "+++ b/src/app.py\n"
+                "@@ -0,0 +1,2 @@\n"
+                "+x = 1  # type: ignore[assignment]\n"
+                "+y = 2\n"
+                "diff --git a/generated/out.py b/generated/out.py\n"
+                "--- /dev/null\n"
+                "+++ b/generated/out.py\n"
+                "@@ -0,0 +1,2 @@\n"
+                "+def f():\n"
+                "+    breakpoint()\n"
+            )
+            # Config ignores DIFF-SUPPRESSION and excludes generated/**.
+            res_ok = diff_check.check_diff(diff_text, repo_root=root)
+            self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
+
+            # Config lock_tests=True blocks tests/ unless --allow-test-edit overrides it.
+            test_diff = (
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "--- /dev/null\n"
+                "+++ b/tests/test_a.py\n"
+                "@@ -0,0 +1,2 @@\n"
+                "+def test_a():\n"
+                "+    assert True\n"
+            )
+            diff_file = root / "test.diff"
+            diff_file.write_text(test_diff, encoding="utf-8")
+            proc_locked = subprocess.run(
+                [sys.executable, "-B", str(REPO_ROOT / "gates/diff_check.py"),
+                 "--diff", str(diff_file), "--repo-root", str(root), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_locked.returncode, 1)
+            self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", _codes(json.loads(proc_locked.stdout)["errors"]))
+
+            proc_override = subprocess.run(
+                [sys.executable, "-B", str(REPO_ROOT / "gates/diff_check.py"),
+                 "--diff", str(diff_file), "--repo-root", str(root), "--allow-test-edit", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_override.returncode, 0, msg=proc_override.stdout + proc_override.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,9 +4,10 @@
 Checks unified diffs, modified file lists, and PR bodies for:
   1. Stub/placeholder additions (TODO, FIXME, NotImplementedError, bare pass
      in non-abstract bodies) in added lines.
-  2. Unauthorized edits under tests/ unless --allow-test-edit is set.
+  2. Optional strict edits under tests/ when --lock-tests (or .anti-slop/config.json
+     lock_tests=true) is enabled, unless --allow-test-edit is set.
   3. Newly added test-skip/waiver annotations (DIFF-TEST-SKIP) in test diffs
-     even when --allow-test-edit is set (override only with --allow-test-skip).
+     even when normal tests/ edits are allowed (override only with --allow-test-skip).
   4. Unjustified lint/type suppression comments (DIFF-SUPPRESSION), silent
      broad exception catches (DIFF-SILENT-CATCH), debug leftovers
      (DIFF-DEBUG-LEFTOVER), and hardcoded local host home paths
@@ -436,30 +437,165 @@ def _is_excluded_path(path: str, patterns: Sequence[re.Pattern[str]]) -> bool:
     return any(pat.match(norm) is not None for pat in patterns)
 
 
+DEFAULT_CONFIG_REL = ".anti-slop/config.json"
 DEFAULT_PROTECTED_PATHS_REL = ".anti-slop/protected-paths.json"
 DEFAULT_LEARNED_RULES_REL = ".anti-slop/learned/rules.json"
+
+CONFIG_ALLOWED_KEYS = frozenset({
+    "lock_tests",
+    "allow_test_skip",
+    "exclude",
+    "protected_paths",
+    "ignore_rules",
+    "no_budget",
+    "max_net_loc",
+    "max_files",
+})
+
+CONFIGURABLE_RULES = frozenset({
+    "DIFF-UNAUTHORIZED-TEST-EDIT",
+    "DIFF-TEST-SKIP",
+    "DIFF-SUPPRESSION",
+    "DIFF-SILENT-CATCH",
+    "DIFF-DEBUG-LEFTOVER",
+    "DIFF-HOST-PATH",
+    "DIFF-STUB-TODO",
+    "DIFF-STUB-NOT-IMPLEMENTED",
+    "DIFF-STUB-PASS",
+    "DIFF-CHATBOT-OPENER",
+    "DIFF-CHATBOT-CLOSER",
+    "DIFF-DECORATIVE-EMOJI",
+    "DIFF-BROKEN-DOC-PATH",
+    "DIFF-MAX-FILES",
+    "DIFF-MAX-NET-LOC",
+    "STRUCT-TEST-THEATER",
+    "STRUCT-SILENT-FALLBACK",
+    "STRUCT-DUPLICATE-BLOCK",
+    "STRUCT-DEAD-COMPAT",
+    "STRUCT-COMMENTED-CODE",
+    "STRUCT-GOD-FUNCTION",
+    "STRUCT-GOD-FILE",
+    "STRUCT-SCOPE-SPRAWL",
+    "ARCH-CIRCULAR-IMPORT",
+    "ARCH-SINGLE-IMPL-WRAPPER",
+    "ARCH-BOUNDARY-SCATTER",
+})
+
+
+def _validate_glob_list(raw_list: Any, field: str, source: str, *, allow_empty: bool = False) -> List[str]:
+    if not isinstance(raw_list, list) or (not allow_empty and not raw_list):
+        qualifier = "an array" if allow_empty else "a non-empty array"
+        raise ValueError(f"{source} field '{field}' needs {qualifier} of glob strings.")
+    cleaned: List[str] = []
+    for item in raw_list:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{source} field '{field}' needs non-empty string globs.")
+        glob_str = item.strip()
+        try:
+            pat = _compile_exclude_glob(glob_str)
+        except re.error as exc:
+            raise ValueError(f"{source} field '{field}' has invalid glob {glob_str!r}: {exc}") from exc
+        if pat is None:
+            raise ValueError(f"{source} field '{field}' has empty glob {glob_str!r}.")
+        cleaned.append(glob_str)
+    return list(dict.fromkeys(cleaned))
+
+
+def _validate_ignore_rules(raw_rules: Any, source: str) -> List[str]:
+    if not isinstance(raw_rules, list):
+        raise ValueError(f"{source} field 'ignore_rules' must be an array of rule codes.")
+    cleaned: List[str] = []
+    for item in raw_rules:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{source} field 'ignore_rules' needs non-empty rule code strings.")
+        code = item.strip()
+        if code == "DIFF-PROTECTED-PATH":
+            raise ValueError(
+                f"{source} cannot disable 'DIFF-PROTECTED-PATH'; use --allow-protected-edit for authorized changes."
+            )
+        if code not in CONFIGURABLE_RULES:
+            raise ValueError(f"{source} field 'ignore_rules' contains unsupported rule code {code!r}.")
+        cleaned.append(code)
+    return list(dict.fromkeys(cleaned))
+
+
+def _parse_config_scalars(parsed: Dict[str, Any]) -> Dict[str, Any]:
+    scalars: Dict[str, Any] = {}
+    for bool_key in ("lock_tests", "allow_test_skip", "no_budget"):
+        if bool_key in parsed:
+            val = parsed[bool_key]
+            if not isinstance(val, bool):
+                raise ValueError(f"{DEFAULT_CONFIG_REL} field '{bool_key}' must be a boolean.")
+            scalars[bool_key] = val
+    for int_key in ("max_net_loc", "max_files"):
+        if int_key in parsed:
+            val = parsed[int_key]
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ValueError(f"{DEFAULT_CONFIG_REL} field '{int_key}' must be a non-negative integer.")
+            scalars[int_key] = val
+    return scalars
+
+
+def load_repo_config(repo_root: Optional[Path | str] = None) -> Dict[str, Any]:
+    """Read and validate optional repository-level policy from .anti-slop/config.json."""
+    if repo_root is None:
+        return {}
+    cfg_path = Path(repo_root) / DEFAULT_CONFIG_REL
+    if not cfg_path.is_file():
+        return {}
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Failed to read {DEFAULT_CONFIG_REL}: {exc}") from exc
+    if not isinstance(parsed, dict) or not parsed:
+        raise ValueError(f"{DEFAULT_CONFIG_REL} must be a non-empty JSON object.")
+    unknown = sorted(set(parsed) - CONFIG_ALLOWED_KEYS)
+    if unknown:
+        raise ValueError(f"{DEFAULT_CONFIG_REL} contains unknown key(s): {', '.join(unknown)}.")
+
+    config = _parse_config_scalars(parsed)
+    if "exclude" in parsed:
+        config["exclude"] = _validate_glob_list(
+            parsed["exclude"], "exclude", DEFAULT_CONFIG_REL, allow_empty=True,
+        )
+    if "protected_paths" in parsed:
+        config["protected_paths"] = _validate_glob_list(
+            parsed["protected_paths"], "protected_paths", DEFAULT_CONFIG_REL, allow_empty=False,
+        )
+    if "ignore_rules" in parsed:
+        config["ignore_rules"] = _validate_ignore_rules(parsed["ignore_rules"], DEFAULT_CONFIG_REL)
+    return config
+
+
+def _read_protected_paths_file(cfg_path: Path) -> List[str]:
+    if not cfg_path.is_file():
+        return []
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Failed to read {DEFAULT_PROTECTED_PATHS_REL}: {exc}") from exc
+    patterns = parsed.get("protected_paths") if isinstance(parsed, dict) else None
+    if not isinstance(patterns, list) or not patterns:
+        raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs a non-empty protected_paths array.")
+    globs: List[str] = []
+    for item in patterns:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs non-empty string globs.")
+        globs.append(item.strip())
+    return globs
 
 
 def load_protected_paths(
     repo_root: Optional[Path | str] = None,
     extra_patterns: Optional[Sequence[str]] = None,
+    *,
+    repo_config: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """Read explicit protection in addition to the built-in metadata lock."""
-    raw_globs: List[str] = []
+    cfg = repo_config if repo_config is not None else load_repo_config(repo_root)
+    raw_globs: List[str] = list(cfg.get("protected_paths") or [])
     if repo_root is not None:
-        cfg_path = Path(repo_root) / DEFAULT_PROTECTED_PATHS_REL
-        if cfg_path.is_file():
-            try:
-                parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError, RecursionError) as exc:
-                raise ValueError(f"Failed to read {DEFAULT_PROTECTED_PATHS_REL}: {exc}") from exc
-            patterns = parsed.get("protected_paths") if isinstance(parsed, dict) else None
-            if not isinstance(patterns, list) or not patterns:
-                raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs a non-empty protected_paths array.")
-            for item in patterns:
-                if not isinstance(item, str) or not item.strip():
-                    raise ValueError(f"{DEFAULT_PROTECTED_PATHS_REL} needs non-empty string globs.")
-                raw_globs.append(item.strip())
+        raw_globs.extend(_read_protected_paths_file(Path(repo_root) / DEFAULT_PROTECTED_PATHS_REL))
     raw_globs.extend(str(p).strip() for p in extra_patterns or [] if str(p).strip())
     return list(dict.fromkeys(raw_globs))
 
@@ -472,17 +608,17 @@ def _policy_git(root: Path, *args: str) -> bytes:
     return proc.stdout
 
 
-def validate_worktree_policy(
+def load_worktree_policy(
     repo_root: Optional[Path | str], learned_rules: Optional[Path | str] = None,
     *, baseline: Optional[str] = None, protect_paths: Optional[Sequence[str]] = None,
-) -> Tuple[List[str], Optional[Path]]:
-    """Validate the policy files before enforcement, including staged deletions."""
+) -> Tuple[Dict[str, Any], List[str], Optional[Path]]:
+    """Validate and load repo config, protected globs, and learned rules before enforcement."""
     root = Path(repo_root).resolve() if repo_root is not None else None
     store = Path(learned_rules) if learned_rules is not None else None
     if root is not None:
         store = root / (store if store is not None else DEFAULT_LEARNED_RULES_REL)
         missing = []
-        for path in [root / DEFAULT_PROTECTED_PATHS_REL, store.absolute()]:
+        for path in [root / DEFAULT_CONFIG_REL, root / DEFAULT_PROTECTED_PATHS_REL, store.absolute()]:
             if path.is_relative_to(root):
                 try:
                     resolved = path.resolve()
@@ -506,7 +642,8 @@ def validate_worktree_policy(
             if any(deleted):
                 names = ", ".join(part.decode(errors="replace") for part in deleted if part)
                 raise ValueError(f"Previously configured policy is missing: {names}")
-    globs = load_protected_paths(root, protect_paths)
+    repo_config = load_repo_config(root)
+    globs = load_protected_paths(root, protect_paths, repo_config=repo_config)
     if store is not None and store.is_file():
         _ensure_repo_package_path()
         from gates import learn
@@ -516,6 +653,17 @@ def validate_worktree_policy(
         raise ValueError(f"Learned-rules store not found: {store}")
     else:
         store = None
+    return repo_config, globs, store
+
+
+def validate_worktree_policy(
+    repo_root: Optional[Path | str], learned_rules: Optional[Path | str] = None,
+    *, baseline: Optional[str] = None, protect_paths: Optional[Sequence[str]] = None,
+) -> Tuple[List[str], Optional[Path]]:
+    """Validate the policy files before enforcement, including staged deletions."""
+    _, globs, store = load_worktree_policy(
+        repo_root, learned_rules=learned_rules, baseline=baseline, protect_paths=protect_paths,
+    )
     return globs, store
 
 
@@ -526,7 +674,7 @@ def _snapshot_base_policy(root: Path, base: str, dest: Path, learned_rules: Opti
         raise ValueError("Base-ref learned-rules path must be repository relative.")
     current_rule = root / rule_rel if learned_rules is not None else None
     validate_worktree_policy(root, current_rule, baseline=base)
-    for rel in [Path(DEFAULT_PROTECTED_PATHS_REL), rule_rel]:
+    for rel in [Path(DEFAULT_CONFIG_REL), Path(DEFAULT_PROTECTED_PATHS_REL), rule_rel]:
         record = _policy_git(root, "ls-tree", "-z", base, "--", str(rel))
         if not record:
             if learned_rules is not None and rel == rule_rel:
@@ -2418,7 +2566,12 @@ def _iter_non_fenced_lines(text: str) -> Iterable[Tuple[int, str]]:
         yield lineno, line
 
 
-def check_markdown_openers(text: str, *, source: str = "<markdown>") -> List[Dict[str, Any]]:
+def check_markdown_openers(
+    text: str,
+    *,
+    source: str = "<markdown>",
+    added_lines: Optional[Set[int]] = None,
+) -> List[Dict[str, Any]]:
     """Flag objective chatbot/praise openers at the start of Markdown docs or PR bodies.
 
     Ignores YAML frontmatter and fenced code blocks (``` or ~~~). Checks the first
@@ -2445,6 +2598,9 @@ def check_markdown_openers(text: str, *, source: str = "<markdown>") -> List[Dic
             if not seen_heading:
                 seen_heading = True
                 continue
+            break
+
+        if added_lines is not None and lineno not in added_lines:
             break
 
         match = CHATBOT_OPENER_RE.match(stripped)
@@ -2547,6 +2703,7 @@ def check_markdown_paths(
     *,
     repo_root: Path | str,
     source: str = "<markdown>",
+    added_lines: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Verify backticked local repository paths in Markdown outside fenced code blocks."""
     root = Path(repo_root).resolve()
@@ -2567,6 +2724,8 @@ def check_markdown_paths(
     seen_missing: Set[Tuple[int, str]] = set()
 
     for lineno, line in _iter_non_fenced_lines(text):
+        if added_lines is not None and lineno not in added_lines:
+            continue
         for match in INLINE_BACKTICK_RE.finditer(line):
             raw_token = match.group(2)
             candidate = _is_candidate_repo_path(raw_token, top_level_dirs)
@@ -2734,27 +2893,6 @@ def check_credibility_text(
     }
 
 
-def _reconstruct_markdown_from_diff(file_entry: Dict[str, Any]) -> Optional[str]:
-    """Reconstruct checkable markdown text when disk file is unavailable."""
-    if file_entry["is_deleted"]:
-        return None
-    if file_entry["is_new"]:
-        return "\n".join(text for _, text in file_entry["added_lines"])
-    # For modified existing files without disk access, only inspect hunks starting at line 1.
-    if file_entry["hunks"] and file_entry["hunks"][0]["new_start"] == 1:
-        lines = [text for kind, _, text in file_entry["hunks"][0]["lines"] if kind in (" ", "+")]
-        return "\n".join(lines)
-    return None
-
-
-def _reconstruct_added_markdown_lines(file_entry: Dict[str, Any]) -> str:
-    """Reconstruct non-deleted hunk lines so fence context stays intact."""
-    chunks: List[str] = []
-    for hunk in file_entry["hunks"]:
-        chunks.extend(text for kind, _, text in hunk["lines"] if kind in (" ", "+"))
-    return "\n".join(chunks)
-
-
 def _remap_finding_lines(
     findings: List[Dict[str, Any]],
     source: str,
@@ -2776,12 +2914,40 @@ def _remap_finding_lines(
     return remapped
 
 
+def _check_single_markdown_hunk(
+    path: str,
+    hunk: Dict[str, Any],
+    *,
+    is_first: bool,
+    is_last: bool,
+    errors: List[Dict[str, Any]],
+    emoji_target: List[Dict[str, Any]],
+    emoji_severity: str,
+    repo_root: Optional[Path],
+) -> None:
+    visible = [(kind, lineno, text) for kind, lineno, text in hunk["lines"] if kind != "-"]
+    added_1based = {i + 1 for i, (kind, _, _) in enumerate(visible) if kind == "+"}
+    if not added_1based:
+        return
+    hunk_text = "\n".join(text for _, _, text in visible)
+    line_map = {i + 1: lineno for i, (_, lineno, _) in enumerate(visible)}
+    if is_first and hunk["new_start"] == 1:
+        errors.extend(_remap_finding_lines(check_markdown_openers(hunk_text, source=path, added_lines=added_1based), path, line_map))
+    if repo_root is not None:
+        errors.extend(_remap_finding_lines(check_markdown_paths(hunk_text, repo_root=repo_root, source=path, added_lines=added_1based), path, line_map))
+    errors.extend(_remap_finding_lines(check_host_paths(hunk_text, source=path, added_lines=added_1based), path, line_map))
+    emoji_target.extend(_remap_finding_lines(check_decorative_emojis(hunk_text, source=path, severity=emoji_severity, added_lines=added_1based), path, line_map))
+    if is_last:
+        errors.extend(_remap_finding_lines(check_markdown_closers(hunk_text, source=path, added_lines=added_1based), path, line_map))
+
+
 def _check_markdown_hunks_without_disk(
     file_entry: Dict[str, Any],
     *,
     errors: List[Dict[str, Any]],
     warnings: List[Dict[str, Any]],
     strict_prose: bool,
+    repo_root: Optional[Path] = None,
 ) -> None:
     path = file_entry["path"]
     emoji_severity = "error" if strict_prose else "warning"
@@ -2789,49 +2955,47 @@ def _check_markdown_hunks_without_disk(
 
     if file_entry["is_new"]:
         full_text = "\n".join(text for _, text in file_entry["added_lines"])
+        errors.extend(check_markdown_openers(full_text, source=path))
         errors.extend(check_markdown_closers(full_text, source=path))
+        if repo_root is not None:
+            errors.extend(check_markdown_paths(full_text, repo_root=repo_root, source=path))
         errors.extend(check_host_paths(full_text, source=path))
         emoji_target.extend(check_decorative_emojis(full_text, source=path, severity=emoji_severity))
         return
 
     hunks = file_entry["hunks"]
+    last_idx = len(hunks) - 1
     for hunk_idx, hunk in enumerate(hunks):
-        visible = [(kind, lineno, text) for kind, lineno, text in hunk["lines"] if kind != "-"]
-        if not visible:
-            continue
-        added_1based = {i + 1 for i, (kind, _, _) in enumerate(visible) if kind == "+"}
-        if not added_1based:
-            continue
-        hunk_text = "\n".join(text for _, _, text in visible)
-        line_map = {i + 1: lineno for i, (_, lineno, _) in enumerate(visible)}
+        _check_single_markdown_hunk(
+            path, hunk, is_first=(hunk_idx == 0), is_last=(hunk_idx == last_idx),
+            errors=errors, emoji_target=emoji_target, emoji_severity=emoji_severity, repo_root=repo_root,
+        )
 
-        errors.extend(
-            _remap_finding_lines(
-                check_host_paths(hunk_text, source=path, added_lines=added_1based),
-                path,
-                line_map,
-            )
-        )
-        emoji_target.extend(
-            _remap_finding_lines(
-                check_decorative_emojis(
-                    hunk_text,
-                    source=path,
-                    severity=emoji_severity,
-                    added_lines=added_1based,
-                ),
-                path,
-                line_map,
-            )
-        )
-        if hunk_idx == len(hunks) - 1:
-            errors.extend(
-                _remap_finding_lines(
-                    check_markdown_closers(hunk_text, source=path, added_lines=added_1based),
-                    path,
-                    line_map,
-                )
-            )
+
+def _resolve_ignore_rules(
+    config_rules: Optional[Sequence[str]],
+    extra_rules: Optional[Sequence[str]] = None,
+) -> Set[str]:
+    merged: List[str] = []
+    if config_rules:
+        merged.extend(config_rules)
+    if extra_rules:
+        merged.extend(_validate_ignore_rules(list(extra_rules), "ignore_rules"))
+    return set(merged)
+
+
+def _filter_ignored_findings(
+    findings: List[Dict[str, Any]],
+    ignored: Set[str],
+) -> List[Dict[str, Any]]:
+    if not ignored:
+        return findings
+    return [
+        item for item in findings
+        if item.get("code") == "DIFF-PROTECTED-PATH"
+        or str(item.get("code") or "").startswith("LEARNED-")
+        or item.get("code") not in ignored
+    ]
 
 
 def _ensure_repo_package_path() -> None:
@@ -2845,11 +3009,11 @@ def check_diff(
     diff_text: str,
     *,
     repo_root: Optional[Path | str] = None,
-    allow_test_edit: bool = False,
-    allow_test_skip: bool = False,
-    no_budget: bool = False,
-    max_net_loc: int = DEFAULT_MAX_NET_LOC,
-    max_files: int = DEFAULT_MAX_FILES,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
+    no_budget: Optional[bool] = None,
+    max_net_loc: Optional[int] = None,
+    max_files: Optional[int] = None,
     pr_body: Optional[str] = None,
     pr_body_source: str = "<pr-body>",
     strict_prose: bool = False,
@@ -2860,16 +3024,44 @@ def check_diff(
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
     policy_root: Optional[Path] = None,
+    ignore_rules: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Validate a unified diff against Layer-1 deterministic diff and prose gates."""
     if strict_structural:
         structural = True
-    if no_budget:
-        max_net_loc = 0
-        max_files = 0
     parsed = parse_unified_diff(diff_text)
     unfiltered_files = parsed["files"]
-    exclude_patterns = _compile_exclude_patterns(exclude)
+    root_path = Path(repo_root).resolve() if repo_root is not None else None
+    repo_config, globs, learned_rules = load_worktree_policy(
+        policy_root or root_path, learned_rules, protect_paths=protect_paths,
+    )
+    effective_allow_test_edit = (
+        allow_test_edit
+        if allow_test_edit is not None
+        else not bool(repo_config.get("lock_tests", False))
+    )
+    effective_allow_test_skip = (
+        allow_test_skip
+        if allow_test_skip is not None
+        else bool(repo_config.get("allow_test_skip", False))
+    )
+    if no_budget is True:
+        effective_max_net_loc = 0
+        effective_max_files = 0
+    else:
+        cfg_no_budget = (no_budget is None) and bool(repo_config.get("no_budget", False))
+        effective_max_net_loc = (
+            max_net_loc
+            if max_net_loc is not None
+            else (0 if cfg_no_budget else int(repo_config.get("max_net_loc", DEFAULT_MAX_NET_LOC)))
+        )
+        effective_max_files = (
+            max_files
+            if max_files is not None
+            else (0 if cfg_no_budget else int(repo_config.get("max_files", DEFAULT_MAX_FILES)))
+        )
+    merged_exclude = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(exclude or [])))
+    exclude_patterns = _compile_exclude_patterns(merged_exclude)
     if exclude_patterns:
         diff_text = _filter_unified_diff(diff_text, exclude_patterns)
         parsed = parse_unified_diff(diff_text)
@@ -2877,36 +3069,35 @@ def check_diff(
     stats = parsed["stats"]
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
-    root_path = Path(repo_root).resolve() if repo_root is not None else None
-    globs, learned_rules = validate_worktree_policy(policy_root or root_path, learned_rules, protect_paths=protect_paths)
     protected_compiled = [] if allow_protected_edit else _compile_protected_patterns(globs)
+    ignored_codes = _resolve_ignore_rules(repo_config.get("ignore_rules"), ignore_rules)
     emoji_severity = "error" if strict_prose else "warning"
     emoji_target = errors if strict_prose else warnings
 
     # 1. File-count & net-LOC budgets.
-    if max_files > 0 and stats["files_changed"] > max_files:
+    if effective_max_files > 0 and stats["files_changed"] > effective_max_files:
         errors.append(
             _finding(
                 code="DIFF-MAX-FILES",
                 severity="error",
                 message=(
                     f"Modified file count ({stats['files_changed']}) exceeds budget "
-                    f"of {max_files} [Heuristic]."
+                    f"of {effective_max_files} [Heuristic]."
                 ),
-                remediation=f"Split the change into atomic PRs touching <= {max_files} files or raise --max-files.",
+                remediation=f"Split the change into atomic PRs touching <= {effective_max_files} files or raise --max-files.",
             )
         )
 
-    if max_net_loc > 0 and stats["net_loc"] > max_net_loc:
+    if effective_max_net_loc > 0 and stats["net_loc"] > effective_max_net_loc:
         errors.append(
             _finding(
                 code="DIFF-MAX-NET-LOC",
                 severity="error",
                 message=(
                     f"Net LOC (+{stats['net_loc']}; +{stats['added_lines']}/-{stats['deleted_lines']}) "
-                    f"exceeds budget of {max_net_loc} [Heuristic]."
+                    f"exceeds budget of {effective_max_net_loc} [Heuristic]."
                 ),
-                remediation=f"Break the diff into smaller atomic changes (<= {max_net_loc} net LOC) or raise --max-net-loc.",
+                remediation=f"Break the diff into smaller atomic changes (<= {effective_max_net_loc} net LOC) or raise --max-net-loc.",
             )
         )
 
@@ -2923,7 +3114,7 @@ def check_diff(
         if not path:
             continue
 
-        if not allow_test_edit and _is_test_path(path):
+        if not effective_allow_test_edit and _is_test_path(path):
             errors.append(
                 _finding(
                     code="DIFF-UNAUTHORIZED-TEST-EDIT",
@@ -2939,7 +3130,7 @@ def check_diff(
             file_entry,
             root_path,
             errors,
-            allow_test_skip=allow_test_skip,
+            allow_test_skip=effective_allow_test_skip,
         )
 
         if _is_markdown_path(path) and not file_entry["is_deleted"]:
@@ -2952,11 +3143,17 @@ def check_diff(
             )
 
             if disk_text is not None:
-                errors.extend(check_markdown_openers(disk_text, source=path))
+                errors.extend(
+                    check_markdown_openers(disk_text, source=path, added_lines=added_md_lines)
+                )
                 errors.extend(
                     check_markdown_closers(disk_text, source=path, added_lines=added_md_lines)
                 )
-                errors.extend(check_markdown_paths(disk_text, repo_root=root_path, source=path))
+                errors.extend(
+                    check_markdown_paths(
+                        disk_text, repo_root=root_path, source=path, added_lines=added_md_lines
+                    )
+                )
                 errors.extend(check_host_paths(disk_text, source=path, added_lines=added_md_lines))
                 emoji_target.extend(
                     check_decorative_emojis(
@@ -2967,18 +3164,12 @@ def check_diff(
                     )
                 )
             else:
-                reconstructed = _reconstruct_markdown_from_diff(file_entry)
-                if reconstructed is not None:
-                    errors.extend(check_markdown_openers(reconstructed, source=path))
-                if root_path is not None:
-                    added_md = _reconstruct_added_markdown_lines(file_entry)
-                    if added_md:
-                        errors.extend(check_markdown_paths(added_md, repo_root=root_path, source=path))
                 _check_markdown_hunks_without_disk(
                     file_entry,
                     errors=errors,
                     warnings=warnings,
                     strict_prose=strict_prose,
+                    repo_root=root_path,
                 )
 
     # 3. Optional PR body checks.
@@ -3019,6 +3210,9 @@ def check_diff(
         errors.extend(l_res["errors"])
         warnings.extend(l_res["warnings"])
 
+    errors = _filter_ignored_findings(errors, ignored_codes)
+    warnings = _filter_ignored_findings(warnings, ignored_codes)
+
     return {
         "ok": len(errors) == 0,
         "errors": errors,
@@ -3033,15 +3227,16 @@ def check_diff_and_text(
     text: Optional[str] = None,
     text_source: str = "<pr-body>",
     repo_root: Optional[Path | str] = None,
-    allow_test_edit: bool = False,
-    allow_test_skip: bool = False,
-    no_budget: bool = False,
-    max_net_loc: int = DEFAULT_MAX_NET_LOC,
-    max_files: int = DEFAULT_MAX_FILES,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
+    no_budget: Optional[bool] = None,
+    max_net_loc: Optional[int] = None,
+    max_files: Optional[int] = None,
     strict_prose: bool = False,
     exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
+    ignore_rules: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Validate a unified diff together with an accompanying PR/review Markdown text."""
     return check_diff(
@@ -3058,6 +3253,7 @@ def check_diff_and_text(
         exclude=exclude,
         protect_paths=protect_paths,
         allow_protected_edit=allow_protected_edit,
+        ignore_rules=ignore_rules,
     )
 
 
@@ -3065,10 +3261,10 @@ def check_files(
     files: Sequence[str | Path],
     *,
     repo_root: Optional[Path | str] = None,
-    allow_test_edit: bool = False,
-    allow_test_skip: bool = False,
-    no_budget: bool = False,
-    max_files: int = DEFAULT_MAX_FILES,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
+    no_budget: Optional[bool] = None,
+    max_files: Optional[int] = None,
     pr_body: Optional[str] = None,
     strict_prose: bool = False,
     structural: bool = False,
@@ -3078,17 +3274,38 @@ def check_files(
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
     policy_root: Optional[Path] = None,
+    ignore_rules: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Validate an explicit list of modified files against Layer-1 diff and prose gates."""
     if strict_structural:
         structural = True
-    if no_budget:
-        max_files = 0
     root = Path(repo_root).resolve() if repo_root is not None else Path.cwd().resolve()
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
-    globs, learned_rules = validate_worktree_policy(policy_root or root, learned_rules, protect_paths=protect_paths)
+    repo_config, globs, learned_rules = load_worktree_policy(
+        policy_root or root, learned_rules, protect_paths=protect_paths,
+    )
+    effective_allow_test_edit = (
+        allow_test_edit
+        if allow_test_edit is not None
+        else not bool(repo_config.get("lock_tests", False))
+    )
+    effective_allow_test_skip = (
+        allow_test_skip
+        if allow_test_skip is not None
+        else bool(repo_config.get("allow_test_skip", False))
+    )
+    if no_budget is True:
+        effective_max_files = 0
+    else:
+        cfg_no_budget = (no_budget is None) and bool(repo_config.get("no_budget", False))
+        effective_max_files = (
+            max_files
+            if max_files is not None
+            else (0 if cfg_no_budget else int(repo_config.get("max_files", DEFAULT_MAX_FILES)))
+        )
     protected_compiled = [] if allow_protected_edit else _compile_protected_patterns(globs)
+    ignored_codes = _resolve_ignore_rules(repo_config.get("ignore_rules"), ignore_rules)
     emoji_severity = "error" if strict_prose else "warning"
     emoji_target = errors if strict_prose else warnings
 
@@ -3103,7 +3320,8 @@ def check_files(
         finding = _protected_finding(rel, actual, protected_compiled)
         if finding:
             errors.append(finding)
-    exclude_patterns = _compile_exclude_patterns(exclude)
+    merged_exclude = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(exclude or [])))
+    exclude_patterns = _compile_exclude_patterns(merged_exclude)
     if exclude_patterns:
         norm_files = [rel for rel in norm_files if not _is_excluded_path(rel, exclude_patterns)]
 
@@ -3114,21 +3332,21 @@ def check_files(
         "net_loc": 0,
     }
 
-    if max_files > 0 and len(norm_files) > max_files:
+    if effective_max_files > 0 and len(norm_files) > effective_max_files:
         errors.append(
             _finding(
                 code="DIFF-MAX-FILES",
                 severity="error",
                 message=(
                     f"Modified file count ({len(norm_files)}) exceeds budget "
-                    f"of {max_files} [Heuristic]."
+                    f"of {effective_max_files} [Heuristic]."
                 ),
-                remediation=f"Split changes to <= {max_files} files or raise --max-files.",
+                remediation=f"Split changes to <= {effective_max_files} files or raise --max-files.",
             )
         )
 
     for rel in norm_files:
-        if not allow_test_edit and _is_test_path(rel):
+        if not effective_allow_test_edit and _is_test_path(rel):
             errors.append(
                 _finding(
                     code="DIFF-UNAUTHORIZED-TEST-EDIT",
@@ -3144,7 +3362,7 @@ def check_files(
             continue
 
         text = disk_path.read_text(encoding="utf-8")
-        if not allow_test_skip and (_is_test_file(rel) or _is_test_config(rel)):
+        if not effective_allow_test_skip and (_is_test_file(rel) or _is_test_config(rel)):
             errors.extend(check_test_skips_in_source(rel, text))
         if _is_code_path(rel):
             _check_code_stubs_in_file(rel, text, errors)
@@ -3195,6 +3413,9 @@ def check_files(
         )
         errors.extend(l_res["errors"])
         warnings.extend(l_res["warnings"])
+
+    errors = _filter_ignored_findings(errors, ignored_codes)
+    warnings = _filter_ignored_findings(warnings, ignored_codes)
 
     return {
         "ok": len(errors) == 0,
@@ -3247,14 +3468,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=".",
         help="Repository root used to resolve local file paths (default: '.').",
     )
-    parser.add_argument(
+    test_edit_group = parser.add_mutually_exclusive_group()
+    test_edit_group.add_argument(
         "--allow-test-edit",
+        dest="allow_test_edit",
         action="store_true",
-        help="Authorize edits under tests/.",
+        default=None,
+        help="Explicitly authorize edits under tests/ (overrides .anti-slop/config.json lock_tests).",
+    )
+    test_edit_group.add_argument(
+        "--lock-tests",
+        dest="allow_test_edit",
+        action="store_false",
+        help="Block all edits under tests/ (DIFF-UNAUTHORIZED-TEST-EDIT; overrides .anti-slop/config.json).",
     )
     parser.add_argument(
         "--allow-test-skip",
         action="store_true",
+        default=None,
         help="Authorize newly added test-skip/waiver annotations in test files.",
     )
     parser.add_argument(
@@ -3282,7 +3513,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Include plain-English explanations of why engineers flag each pattern and how it compounds.",
     )
-    parser.add_argument("--policy-base", metavar="REF", help="Enforce locks and approved rules from this Git commit.")
+    parser.add_argument("--policy-base", metavar="REF", help="Enforce config, locks, and approved rules from this Git commit.")
     parser.add_argument(
         "--learned-rules",
         default=None,
@@ -3293,7 +3524,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="append",
         default=[],
         metavar="GLOB",
-        help="Repeatable '**'-aware glob pattern for paths to skip (e.g., 'results/*/artifacts/**').",
+        help="Repeatable '**'-aware glob pattern for paths to skip (merged with .anti-slop/config.json exclude).",
     )
     parser.add_argument(
         "--protect-path",
@@ -3303,7 +3534,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         metavar="GLOB",
         help=(
             "Repeatable '**'-aware glob pattern for protected specs, decision docs, or invariant tests "
-            "(merged with <repo>/.anti-slop/protected-paths.json if present)."
+            "(merged with .anti-slop/protected-paths.json and .anti-slop/config.json if present)."
         ),
     )
     parser.add_argument(
@@ -3314,18 +3545,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--no-budget",
         action="store_true",
+        default=None,
         help="Disable heuristic --max-net-loc and --max-files diff budgets (enforce objective defects only).",
     )
     parser.add_argument(
         "--max-net-loc",
         type=int,
-        default=DEFAULT_MAX_NET_LOC,
+        default=None,
         help=f"Maximum net LOC additions allowed (default: {DEFAULT_MAX_NET_LOC} [Heuristic]; <=0 disables).",
     )
     parser.add_argument(
         "--max-files",
         type=int,
-        default=DEFAULT_MAX_FILES,
+        default=None,
         help=f"Maximum modified file count allowed (default: {DEFAULT_MAX_FILES} [Heuristic]; <=0 disables).",
     )
     parser.add_argument(
@@ -3356,8 +3588,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.pr_body_file is not None:
         pr_body = Path(args.pr_body_file).read_text(encoding="utf-8")
 
-    effective_max_net_loc = 0 if args.no_budget else args.max_net_loc
-    effective_max_files = 0 if args.no_budget else args.max_files
     target_files: List[str] = list(args.files or []) + list(args.paths or [])
 
     try:
@@ -3365,7 +3595,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             options = dict(
                 repo_root=args.repo_root, policy_root=policy_root, learned_rules=learned_rules,
                 allow_test_edit=args.allow_test_edit, allow_test_skip=args.allow_test_skip,
-                no_budget=args.no_budget, max_files=effective_max_files, pr_body=pr_body,
+                no_budget=args.no_budget, max_files=args.max_files, pr_body=pr_body,
                 strict_prose=args.strict_prose, structural=args.structural,
                 strict_structural=args.strict_structural, exclude=args.exclude,
                 protect_paths=args.protect_paths, allow_protected_edit=args.allow_protected_edit,
@@ -3374,7 +3604,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 _ensure_repo_package_path()
                 from gates.git_diff import read_patch
                 diff_text = read_patch(Path(args.repo_root), args.diff if args.diff is not None else "-")
-                result = check_diff(diff_text, max_net_loc=effective_max_net_loc, **options)
+                result = check_diff(diff_text, max_net_loc=args.max_net_loc, **options)
             elif target_files or pr_body is not None:
                 result = check_files(target_files, **options)
             else:

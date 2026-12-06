@@ -421,12 +421,51 @@ def _attach_explanations(findings: Sequence[Dict[str, Any]]) -> List[Dict[str, A
     return enriched
 
 
+def _build_review_report(
+    base: Dict[str, Any],
+    struct_res: Dict[str, Any],
+    repo_config: Dict[str, Any],
+    ignore_rules: Optional[Sequence[str]],
+) -> Dict[str, Any]:
+    ignored_codes = _dc._resolve_ignore_rules(repo_config.get("ignore_rules"), ignore_rules)
+    errors = _dc._filter_ignored_findings(list(base["errors"]) + list(struct_res["errors"]), ignored_codes)
+    warnings = _dc._filter_ignored_findings(list(base["warnings"]) + list(struct_res["warnings"]), ignored_codes)
+    enriched_errors = _attach_explanations(errors)
+    enriched_warnings = _attach_explanations(warnings)
+    return {
+        "ok": len(enriched_errors) == 0,
+        "summary": {
+            "must_fix_count": len(enriched_errors),
+            "compounding_risk_count": len(enriched_warnings),
+            "stats": base["stats"],
+        },
+        "errors": enriched_errors,
+        "warnings": enriched_warnings,
+    }
+
+
+def _filter_review_files(
+    files: Sequence[str | Path],
+    root: Path,
+    exclude_patterns: Sequence[Any],
+) -> List[str | Path]:
+    if not exclude_patterns:
+        return list(files)
+    kept: List[str | Path] = []
+    for raw in files:
+        candidate = (root / raw).resolve()
+        rel = (candidate.relative_to(root) if candidate.is_relative_to(root) else candidate).as_posix()
+        if not _dc._is_excluded_path(rel, exclude_patterns):
+            kept.append(raw)
+    return kept
+
+
 def review_diff(
     diff_text: str,
     *,
     repo_root: Optional[Path | str] = None,
-    allow_test_edit: bool = True,
-    allow_test_skip: bool = False,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
     no_budget: bool = True,
     max_net_loc: int = _dc.DEFAULT_MAX_NET_LOC,
     max_files: int = _dc.DEFAULT_MAX_FILES,
@@ -435,8 +474,10 @@ def review_diff(
     pr_body: Optional[str] = None,
     learned_rules: Optional[Path | str] = None,
     policy_root: Optional[Path] = None,
+    exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
+    ignore_rules: Optional[Sequence[str]] = None,
     max_func_lines: int = _struct.DEFAULT_MAX_FUNC_LINES,
     max_func_branches: int = _struct.DEFAULT_MAX_FUNC_BRANCHES,
     max_file_lines: int = _struct.DEFAULT_MAX_FILE_LINES,
@@ -444,102 +485,64 @@ def review_diff(
 ) -> Dict[str, Any]:
     """Run surface + structural + approved learned checks on a unified diff with plain-English explanations."""
     base = _dc.check_diff(
-        diff_text,
-        repo_root=repo_root,
-        allow_test_edit=allow_test_edit,
-        allow_test_skip=allow_test_skip,
-        no_budget=no_budget,
-        max_net_loc=max_net_loc,
-        max_files=max_files,
-        pr_body=pr_body,
-        strict_prose=strict_prose,
-        policy_root=policy_root,
-        learned_rules=learned_rules,
-        protect_paths=protect_paths,
-        allow_protected_edit=allow_protected_edit,
+        diff_text, repo_root=repo_root, allow_test_edit=allow_test_edit,
+        allow_test_skip=allow_test_skip, no_budget=no_budget, max_net_loc=max_net_loc,
+        max_files=max_files, pr_body=pr_body, strict_prose=strict_prose,
+        policy_root=policy_root, learned_rules=learned_rules, exclude=exclude,
+        protect_paths=protect_paths, allow_protected_edit=allow_protected_edit,
+        ignore_rules=ignore_rules,
     )
+    repo_config = _dc.load_repo_config(policy_root or repo_root)
+    merged_exclude = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(exclude or [])))
+    exclude_patterns = _dc._compile_exclude_patterns(merged_exclude)
+    struct_diff = _dc._filter_unified_diff(diff_text, exclude_patterns) if exclude_patterns else diff_text
     struct_res = _struct.check_structural_diff(
-        diff_text,
-        repo_root=repo_root,
-        strict_structural=strict_structural,
-        max_func_lines=max_func_lines,
-        max_func_branches=max_func_branches,
-        max_file_lines=max_file_lines,
-        max_module_spread=max_module_spread,
+        struct_diff, repo_root=repo_root, strict_structural=strict_structural,
+        max_func_lines=max_func_lines, max_func_branches=max_func_branches,
+        max_file_lines=max_file_lines, max_module_spread=max_module_spread,
     )
-
-    errors = list(base["errors"]) + list(struct_res["errors"])
-    warnings = list(base["warnings"]) + list(struct_res["warnings"])
-
-    enriched_errors = _attach_explanations(errors)
-    enriched_warnings = _attach_explanations(warnings)
-    return {
-        "ok": len(enriched_errors) == 0,
-        "summary": {
-            "must_fix_count": len(enriched_errors),
-            "compounding_risk_count": len(enriched_warnings),
-            "stats": base["stats"],
-        },
-        "errors": enriched_errors,
-        "warnings": enriched_warnings,
-    }
+    return _build_review_report(base, struct_res, repo_config, ignore_rules)
 
 
 def review_files(
     files: Sequence[str | Path],
     *,
     repo_root: Optional[Path | str] = None,
-    allow_test_edit: bool = True,
-    allow_test_skip: bool = False,
+    allow_test_edit: Optional[bool] = None,
+    allow_test_skip: Optional[bool] = None,
     no_budget: bool = True,
     strict_prose: bool = False,
     strict_structural: bool = False,
     pr_body: Optional[str] = None,
     learned_rules: Optional[Path | str] = None,
     policy_root: Optional[Path] = None,
+    exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
+    ignore_rules: Optional[Sequence[str]] = None,
     max_func_lines: int = _struct.DEFAULT_MAX_FUNC_LINES,
     max_func_branches: int = _struct.DEFAULT_MAX_FUNC_BRANCHES,
     max_file_lines: int = _struct.DEFAULT_MAX_FILE_LINES,
 ) -> Dict[str, Any]:
     """Run surface + structural + approved learned checks on explicit files with plain-English explanations."""
     base = _dc.check_files(
-        files,
-        repo_root=repo_root,
-        allow_test_edit=allow_test_edit,
-        allow_test_skip=allow_test_skip,
-        no_budget=no_budget,
-        pr_body=pr_body,
-        strict_prose=strict_prose,
-        policy_root=policy_root,
-        learned_rules=learned_rules,
-        protect_paths=protect_paths,
-        allow_protected_edit=allow_protected_edit,
+        files, repo_root=repo_root, allow_test_edit=allow_test_edit,
+        allow_test_skip=allow_test_skip, no_budget=no_budget, pr_body=pr_body,
+        strict_prose=strict_prose, policy_root=policy_root, learned_rules=learned_rules,
+        exclude=exclude, protect_paths=protect_paths, allow_protected_edit=allow_protected_edit,
+        ignore_rules=ignore_rules,
     )
+    root = Path(repo_root).resolve() if repo_root is not None else Path.cwd().resolve()
+    repo_config = _dc.load_repo_config(policy_root or root)
+    merged_exclude = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(exclude or [])))
+    exclude_patterns = _dc._compile_exclude_patterns(merged_exclude)
+    struct_files = _filter_review_files(files, root, exclude_patterns)
     struct_res = _struct.check_structural_files(
-        files,
-        repo_root=repo_root,
-        strict_structural=strict_structural,
-        max_func_lines=max_func_lines,
-        max_func_branches=max_func_branches,
+        struct_files, repo_root=repo_root, strict_structural=strict_structural,
+        max_func_lines=max_func_lines, max_func_branches=max_func_branches,
         max_file_lines=max_file_lines,
     )
-    errors = list(base["errors"]) + list(struct_res["errors"])
-    warnings = list(base["warnings"]) + list(struct_res["warnings"])
-
-    enriched_errors = _attach_explanations(errors)
-    enriched_warnings = _attach_explanations(warnings)
-    return {
-        "ok": len(enriched_errors) == 0,
-        "summary": {
-            "must_fix_count": len(enriched_errors),
-            "compounding_risk_count": len(enriched_warnings),
-            "stats": base["stats"],
-        },
-        "errors": enriched_errors,
-        "warnings": enriched_warnings,
-    }
+    return _build_review_report(base, struct_res, repo_config, ignore_rules)
 
 
 def format_plain_english(report: Dict[str, Any], *, markdown: bool = False) -> str:
@@ -650,8 +653,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--no-untracked", action="store_true", help="Exclude untracked files when reviewing the git working tree.")
     parser.add_argument("--files", nargs="+", default=None, help="Explicit files to review.")
     parser.add_argument("--repo-root", default=".", help="Repository root (default: '.').")
-    parser.add_argument("--lock-tests", action="store_true", help="Flag any edits under tests/.")
-    parser.add_argument("--allow-test-skip", action="store_true", help="Allow test-skip annotations.")
+    test_edit_group = parser.add_mutually_exclusive_group()
+    test_edit_group.add_argument(
+        "--lock-tests",
+        dest="allow_test_edit",
+        action="store_false",
+        default=None,
+        help="Flag any edits under tests/ (overrides .anti-slop/config.json).",
+    )
+    test_edit_group.add_argument(
+        "--allow-test-edit",
+        dest="allow_test_edit",
+        action="store_true",
+        help="Authorize edits under tests/ (overrides .anti-slop/config.json lock_tests).",
+    )
+    parser.add_argument("--allow-test-skip", action="store_true", default=None, help="Allow test-skip annotations.")
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Repeatable '**'-aware glob pattern for paths to skip (merged with .anti-slop/config.json exclude).",
+    )
     parser.add_argument(
         "--protect-path",
         action="append",
@@ -696,19 +719,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     except ValueError:
                         pass
             target_files.append(raw_f)
-        allow_test_edit = not args.lock_tests
 
         with _dc.policy_snapshot(root, args.base, args.learned_rules) as (policy_root, learned_rules, base):
             if target_files:
                 report = review_files(
                     target_files,
                     repo_root=root,
-                    allow_test_edit=allow_test_edit,
+                    allow_test_edit=args.allow_test_edit,
                     allow_test_skip=args.allow_test_skip,
                     strict_structural=args.strict_structural,
                     pr_body=pr_body,
                     learned_rules=learned_rules,
                     policy_root=policy_root,
+                    exclude=args.exclude,
                     protect_paths=args.protect_paths,
                     allow_protected_edit=args.allow_protected_edit,
                 )
@@ -728,12 +751,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 report = review_diff(
                     diff_text,
                     repo_root=root,
-                    allow_test_edit=allow_test_edit,
+                    allow_test_edit=args.allow_test_edit,
                     allow_test_skip=args.allow_test_skip,
                     strict_structural=args.strict_structural,
                     pr_body=pr_body,
                     learned_rules=learned_rules,
                     policy_root=policy_root,
+                    exclude=args.exclude,
                     protect_paths=args.protect_paths,
                     allow_protected_edit=args.allow_protected_edit,
                 )
