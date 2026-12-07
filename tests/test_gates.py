@@ -1979,12 +1979,17 @@ class GateAssetsIntegrityTests(unittest.TestCase):
         res_interp_comment = diff_check.check_diff(_mk_diff("src/Lex.cs", cs_lexer_bad[-1]), no_budget=True)
         self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_comment["errors"]))
 
-        # Executable code inside interpolation expressions is scanned while inner string literals stay masked.
+        # Executable code inside interpolation expressions is scanned while inner string literals and formats stay masked.
         res_interp_dbg = diff_check.check_diff(
-            _mk_diff("src/Lex.cs", 'var s = $"debug launched: {System.Diagnostics.Debugger.Launch()}";\n'),
+            _mk_diff("src/Lex.cs", 'var s = $"debug launched: {global::System.Diagnostics.Debugger.Launch()}";\n'),
             no_budget=True,
         )
         self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_dbg["errors"]))
+        res_interp_fmt = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"{1:/*}";\nDebugger.Break();\n'),
+            no_budget=True,
+        )
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_fmt["errors"]))
         res_interp_str_ok = diff_check.check_diff(
             _mk_diff("src/Lex.cs", 'var s = $"label: {Format("Debugger.Launch()")}";\n'),
             no_budget=True,
@@ -2053,6 +2058,8 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             ("db/a.sql", "SIGNAL SQLSTATE '45000'\n  SET MESSAGE_TEXT = 'not implemented';", "DIFF-STUB-NOT-IMPLEMENTED"),
             ("db/a.sql", 'SIGNAL SQLSTATE \'45000\' SET MESSAGE_TEXT = "not implemented";', "DIFF-STUB-NOT-IMPLEMENTED"),
             ("db/a.sql", "DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN END;", "DIFF-SILENT-CATCH"),
+            ("db/a.sql", "SELECT 1; # TODO: implement", "DIFF-STUB-TODO"),
+            ("db/a.sql", "SELECT * FROM #temp_orders; RAISE DEBUG 'still caught';", "DIFF-DEBUG-LEFTOVER"),
         ]
         for path, snippet, code in sql_bad:
             res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
@@ -2066,6 +2073,8 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             'INSERT INTO snippets(body) VALUES ("\n-- TODO: inside multiline double-quoted string\nRAISE DEBUG example\n");',
             "SELECT [RAISE DEBUG] FROM t;",
             "SELECT `RAISE DEBUG` FROM t;",
+            "SELECT 1; # RAISE DEBUG example",
+            "SELECT data #> '{a,b}' FROM events;",
             "SELECT E'don\\'t stop -- TODO: not a comment';",
             "RAISE EXCEPTION 'Invalid currency %', cur; -- legacy currencies were unimplemented in v1",
             "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET @had_err = 1;",

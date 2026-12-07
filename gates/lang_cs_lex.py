@@ -47,11 +47,58 @@ def _step_inner_quote(line: str, i: int, state: Dict[str, Any], chars: List[str]
     return i + 1
 
 
+def _step_interp_fmt(line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool) -> int:
+    if line[i : i + 2] == "}}":
+        _emit(chars, "}}", preserve_strings)
+        return i + 2
+    if not state["in_verbatim"] and line[i] == "\\" and i + 1 < len(line):
+        _emit(chars, line[i : i + 2], preserve_strings)
+        return i + 2
+    if line[i] == "}":
+        state["in_interp_fmt"] = False
+        state["interp_braces"] = 0
+        state["interp_parens"] = 0
+        chars.append("}" if preserve_strings else ' "')
+        return i + 1
+    _emit(chars, line[i], preserve_strings)
+    return i + 1
+
+
+def _is_interp_format_colon(line: str, i: int, state: Dict[str, Any]) -> bool:
+    if line[i] != ":" or state["interp_braces"] != 1 or state["interp_parens"] != 0:
+        return False
+    return line[i : i + 2] != "::" and (i == 0 or line[i - 1] != ":")
+
+
+def _step_interp_delim(line: str, i: int, state: Dict[str, Any], chars: List[str], preserve_strings: bool) -> int:
+    ch = line[i]
+    if ch in "([":
+        state["interp_parens"] += 1
+    elif ch in ")]" and state["interp_parens"] > 0:
+        state["interp_parens"] -= 1
+    elif ch == "{":
+        state["interp_braces"] += 1
+    elif ch == "}":
+        state["interp_braces"] -= 1
+        if state["interp_braces"] == 0:
+            state["interp_parens"] = 0
+            chars.append("}" if preserve_strings else ' "')
+            return i + 1
+    elif _is_interp_format_colon(line, i, state):
+        state["in_interp_fmt"] = True
+        _emit(chars, ":", preserve_strings)
+        return i + 1
+    chars.append(ch)
+    return i + 1
+
+
 def _step_interp_expr(
     line: str, i: int, lineno: int, state: Dict[str, Any], chars: List[str],
     block_buf: List[str], comments: List[Tuple[int, str]], preserve_strings: bool,
 ) -> int:
-    """Advance inside a `{...}` interpolation hole (preserving executable code while masking inner strings)."""
+    """Advance inside a `{...}` interpolation hole (preserving executable code while masking strings/formats)."""
+    if state["in_interp_fmt"]:
+        return _step_interp_fmt(line, i, state, chars, preserve_strings)
     if state["inner_q"]:
         return _step_inner_quote(line, i, state, chars, preserve_strings)
     if line[i : i + 2] == "//":
@@ -67,22 +114,12 @@ def _step_interp_expr(
         state["inner_verbatim"] = True
         chars.append('@"' if preserve_strings else '"')
         return i + 2
-    ch = line[i]
-    if ch in ('"', "'"):
-        state["inner_q"] = ch
+    if line[i] in ('"', "'"):
+        state["inner_q"] = line[i]
         state["inner_verbatim"] = False
-        chars.append(ch)
+        chars.append(line[i])
         return i + 1
-    if ch == "{":
-        state["interp_braces"] += 1
-        chars.append("{")
-        return i + 1
-    if ch == "}":
-        state["interp_braces"] -= 1
-        chars.append(' "' if state["interp_braces"] == 0 and not preserve_strings else "}")
-        return i + 1
-    chars.append(ch)
-    return i + 1
+    return _step_interp_delim(line, i, state, chars, preserve_strings)
 
 
 def _step_interp_string(
@@ -238,6 +275,8 @@ def _finish_cs_line(
         state["in_interp_str"] = False
         state["inner_q"] = ""
         state["inner_verbatim"] = False
+        state["interp_parens"] = 0
+        state["in_interp_fmt"] = False
 
 
 def _scan_cs_single_line(
@@ -273,6 +312,7 @@ def scan_cs_lines(
     state: Dict[str, Any] = {
         "in_block": False, "in_verbatim": False, "verbatim_interp": False,
         "in_interp_str": False, "raw_quotes": 0, "interp_braces": 0,
+        "interp_parens": 0, "in_interp_fmt": False,
         "inner_q": "", "inner_verbatim": False,
     }
     comments: List[Tuple[int, str]] = []

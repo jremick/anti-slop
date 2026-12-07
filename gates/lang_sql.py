@@ -187,9 +187,11 @@ def _consume_sql_open(
     if line[i : i + 2] == "--":
         comments.append((lineno, line[i + 2 :]))
         return len(line)
-    if line[i] == "#" and not line[:i].strip() and line[i : i + 2] != "#!":
-        comments.append((lineno, line[i + 1 :]))
-        return len(line)
+    if line[i] == "#" and line[i : i + 2] != "#!":
+        before = line[:i].rstrip()
+        if not before or before.endswith(";"):
+            comments.append((lineno, line[i + 1 :]))
+            return len(line)
     if line[i : i + 2] == "/*":
         state["block_depth"] = 1
         block_buf.clear()
