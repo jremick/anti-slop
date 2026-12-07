@@ -1743,6 +1743,346 @@ class GateAssetsIntegrityTests(unittest.TestCase):
             )
             self.assertEqual(proc_override.returncode, 0, msg=proc_override.stdout + proc_override.stderr)
 
+    def test_host_path_skips_url_and_spa_hash_routes_while_catching_real_paths(self) -> None:
+        spa_home = "/" + "home/" + "case/59/documents"
+        spa_reports = "/" + "home/" + "reports/summary"
+        real_mac = "/" + "Users/" + "alice/repo/data.json"
+        real_linux = "/" + "home/" + "bob/venv/bin/python"
+
+        good_lines = [
+            f"| 1 | Documentation, `#!{spa_home}` | grid |",
+            f'const url = "https://app.example.com/#!{spa_reports}";',
+            f'const route = "#{spa_home}";',
+            f"const ipv6 = 'https://[::1]{spa_home}';",
+            f"URL=https://[::1]{spa_reports}",
+            f"[https://[::1]{spa_reports}]",
+            f"link:https://[::1]{spa_home}",
+        ]
+        for line in good_lines:
+            res = diff_check.check_host_paths(line, source="docs/walk.md")
+            self.assertEqual(res, [], msg=f"Unexpected host-path hit for {line!r}: {res}")
+
+        bad_lines = [
+            f"#!{real_linux}",
+            f"    #!{real_linux}",
+            f"- #!{real_linux}",
+            f'echo "#!{real_linux}" > run.sh',
+            f'shebang = "#!{real_mac}"',
+            f'const p = "#{real_mac}";',
+            f"See `#!{real_mac}` for scripts.",
+            f"See `{real_mac}` for screenshots.",
+            f"file://{real_mac}",
+            f"#{real_mac}",
+        ]
+        for line in bad_lines:
+            res = diff_check.check_host_paths(line, source="docs/walk.md")
+            self.assertEqual(_codes(res), {"DIFF-HOST-PATH"}, msg=f"Expected hit for {line!r}")
+
+    def test_js_ts_suppression_accepts_preceding_rationale_comment(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        valid_snippets = [
+            "// Playwright requires a destructured fixture list.\n// eslint-disable-next-line no-empty-pattern\nasync ({}) => {};",
+            "// Hook callback is recreated per render; only hint matters.\n// eslint-disable-next-line react-hooks/exhaustive-deps\nuseEffect(() => {}, [a]);",
+            "// Upstream library lacks typed overload.\n// @ts-expect-error\nconst x = legacyCall();",
+        ]
+        for snippet in valid_snippets:
+            res = diff_check.check_diff(_mk_diff("src/ui.tsx", snippet))
+            self.assertTrue(res["ok"], msg=f"Expected valid suppression for {snippet!r}: {res['errors']}")
+
+        invalid_snippets = [
+            "// Blanket ignore must still fail even with rationale.\n// eslint-disable-next-line\nfoo();",
+            "// @ts-ignore must still fail even with rationale.\n// @ts-ignore\nconst y = 1;",
+            "// eslint-disable-next-line no-console\nconsole.log(1);",
+            "// eslint-disable-next-line no-console\n// eslint-disable-next-line no-alert\nalert(1);",
+            "// @ts-nocheck\n// @ts-expect-error\nconst z = 1;",
+        ]
+        for snippet in invalid_snippets:
+            res = diff_check.check_diff(_mk_diff("src/ui.tsx", snippet))
+            self.assertIn("DIFF-SUPPRESSION", _codes(res["errors"]), msg=snippet)
+
+    def test_csharp_diff_gates_catch_skips_suppressions_catches_stubs_and_debugger(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        bad_cases = [
+            ("tests/OrderTests.cs", '[Fact(Skip = "flaky")]\npublic void Runs() {}', "DIFF-TEST-SKIP"),
+            ("tests/OrderTests.cs", '[Theory(\n    DisplayName = "x",\n    Skip = "wip"\n)]\npublic void Runs() {}', "DIFF-TEST-SKIP"),
+            ("tests/OrderTests.cs", "[Ignore]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("src/App.cs", "#pragma warning disable\nvar x = 1;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", "#pragma warning disable CS0168\nvar x = 1;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", "#nullable disable\nstring s = null;", "DIFF-SUPPRESSION"),
+            ("src/App.cs", '[SuppressMessage("Naming", "CA1711")]\npublic class FooStack {}', "DIFF-SUPPRESSION"),
+            ("src/App.cs", "try { Run(); } catch { }", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "try { Run(); }\ncatch (Exception ex)\n{\n    // ignore\n}", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "public void Run() { throw new NotImplementedException(); }", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("src/App.cs", "public void Run() { Debugger.Break(); }", "DIFF-DEBUG-LEFTOVER"),
+            ("src/App.cs", "// TODO: finish wiring\npublic void Run() {}", "DIFF-STUB-TODO"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}, got {res['errors']}")
+
+        valid_cs = (
+            "using System.Diagnostics.CodeAnalysis;\n"
+            "// Name fixed by ADR 0041.\n"
+            "#pragma warning disable CS0168\n"
+            "#pragma warning restore CS0168\n"
+            "[\n"
+            '    SuppressMessage("Naming", "CA1711", Justification = "Matches Aspire stack naming.")\n'
+            "]\n"
+            "public sealed class CleanStack\n"
+            "{\n"
+            "    [JsonIgnore]\n"
+            '    public string Raw { get; } = """// TODO: not a comment Debugger.Break()""";\n'
+            '    public string Verbatim { get; } = @"C:\\tmp\\";\n'
+            "    public void Run()\n"
+            "    {\n"
+            "        try { Work(); }\n"
+            "        catch (OperationCanceledException) { }\n"
+            "        catch (Exception ex) { Log(ex); throw; }\n"
+            "    }\n"
+            "}\n"
+        )
+        res_ok = diff_check.check_diff(_mk_diff("src/CleanStack.cs", valid_cs), no_budget=True)
+        self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
+
+    def test_sql_diff_gates_catch_todos_not_impl_silent_catch_debug_and_host_paths(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        real_host = "/" + "Users/" + "alice/dump.csv"
+        bad_cases = [
+            ("migrations/01.sql", "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $body$\nBEGIN\n  -- TODO: enforce check\nEND;\n$body$;", "DIFF-STUB-TODO"),
+            ("migrations/01.sql", "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  RAISE EXCEPTION 'not implemented';\nEND;\n$$;", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("migrations/01.sql", "BEGIN\n  PERFORM work();\nEXCEPTION WHEN OTHERS THEN\n  NULL;\nEND;", "DIFF-SILENT-CATCH"),
+            ("migrations/01.sql", "BEGIN TRY EXEC work; END TRY BEGIN CATCH END CATCH", "DIFF-SILENT-CATCH"),
+            ("migrations/01.sql", "RAISE DEBUG 'trace %', x;", "DIFF-DEBUG-LEFTOVER"),
+            ("migrations/01.sql", f"COPY items FROM '{real_host}';", "DIFF-HOST-PATH"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}, got {res['errors']}")
+
+        valid_sql = (
+            "CREATE FUNCTION app.save_item(x text) RETURNS jsonb LANGUAGE plpgsql AS $body$\n"
+            "BEGIN\n"
+            "  IF x IS NULL THEN\n"
+            "    RAISE EXCEPTION 'Item required' USING ERRCODE = '22023';\n"
+            "  END IF;\n"
+            "  PERFORM $$literal -- TODO: not a comment$$;\n"
+            "  INSERT INTO items(note) VALUES ('TODO: user note');\n"
+            "  RETURN jsonb_build_object('ok', true);\n"
+            "EXCEPTION WHEN unique_violation THEN\n"
+            "  NULL;\n"
+            "WHEN OTHERS THEN\n"
+            "  RAISE;\n"
+            "END;\n"
+            "$body$;\n"
+        )
+        res_ok = diff_check.check_diff(_mk_diff("migrations/02.sql", valid_sql), no_budget=True)
+        self.assertTrue(res_ok["ok"], msg=res_ok["errors"])
+
+    def test_csharp_ecosystem_interpolated_strings_skips_catches_and_build_waivers(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        # Interpolated strings with nested quotes must not leak comments or break scanning.
+        interp_ok = (
+            'public class Log {\n'
+            '    public string A() => $"Hello {Fmt("x")} // TODO: inside interp";\n'
+            '    public string B() => $@"Line {Fmt("y")} // FIXME: inside verbatim interp";\n'
+            '    public void C() { try { Work(); } catch (Exception ex) when (ex is TimeoutException) { } }\n'
+            '}\n'
+        )
+        self.assertTrue(diff_check.check_diff(_mk_diff("src/Log.cs", interp_ok), no_budget=True)["ok"])
+
+        bad_cases = [
+            ("MyApp.Tests/CalcTests.cs", '[TestCase(1, Ignore = "later")]\npublic void Runs(int n) {}', "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "[Explicit]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "[Fact(Explicit = true)]\npublic void Runs() {}", "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/CalcTests.cs", "Assert.SkipWhen(true, \"skip\");", "DIFF-TEST-SKIP"),
+            ("src/App.cs", "try { Work(); } catch (Exception ex) { _ = ex; }", "DIFF-SILENT-CATCH"),
+            ("src/App.cs", "try { Work(); } catch (Exception) when (true) { }", "DIFF-SILENT-CATCH"),
+            ("src/App.csproj", "<PropertyGroup><NoWarn>CS8600</NoWarn></PropertyGroup>", "DIFF-SUPPRESSION"),
+            ("Directory.Build.props", "<PropertyGroup><TreatWarningsAsErrors>false</TreatWarningsAsErrors></PropertyGroup>", "DIFF-SUPPRESSION"),
+            (".editorconfig", "[*.cs]\ndotnet_diagnostic.CA1000.severity = none", "DIFF-SUPPRESSION"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {path}: {snippet!r}")
+
+        # Documented .NET build waivers and .NET *.Tests/ folder lock_tests check.
+        doc_csproj = "<!-- Aspire DCP uses NuGet bundle. -->\n<NoWarn>$(NoWarn);ASPIRE010</NoWarn>"
+        doc_ec = "# Generated protobufs ignore CA1000.\ndotnet_diagnostic.CA1000.severity = none"
+        self.assertTrue(diff_check.check_diff(_mk_diff("src/App.csproj", doc_csproj), no_budget=True)["ok"])
+        self.assertTrue(diff_check.check_diff(_mk_diff(".editorconfig", doc_ec), no_budget=True)["ok"])
+        locked = diff_check.check_diff(_mk_diff("MyApp.Tests/TestServer.cs", "public class TestServer {}"), no_budget=True, allow_test_edit=False)
+        self.assertIn("DIFF-UNAUTHORIZED-TEST-EDIT", _codes(locked["errors"]))
+
+    def test_sql_multi_dialect_diff_gates(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        bad_cases = [
+            ("db/mysql.sql", "# TODO: tighten constraint\nSELECT `id` FROM `orders`;", "DIFF-STUB-TODO"),
+            ("db/mysql.sql", "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'not implemented';", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/mysql.sql", "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;", "DIFF-SILENT-CATCH"),
+        ]
+        for path, snippet, code in bad_cases:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}")
+
+        # PostgreSQL `#>>` operator must never be misparsed as a MySQL comment.
+        pg_json = "SELECT entry #>> '{a,b}' FROM items; -- ok\n"
+        self.assertTrue(diff_check.check_diff(_mk_diff("db/pg.sql", pg_json), no_budget=True)["ok"])
+
+    def test_csharp_and_sql_review_hardening_edge_cases(self) -> None:
+        def _mk_diff(path: str, snippet: str) -> str:
+            lines = snippet.splitlines()
+            return (
+                f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n"
+                f"@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{ln}\n" for ln in lines)
+            )
+
+        # 1. C# 11 multi-line interpolation (incl. comments with apostrophes/braces), verbatim inside hole, raw strings.
+        cs_lexer_bad = [
+            'var s = $"Total: {\n    items.Count()\n}";\nvar ok = $@"hello";\n// TODO: real todo\n',
+            'var s = $@"path={@"C:\\tmp\\"}";\n// TODO: real todo after verbatim hole\n',
+            'var s = """"hello "world"""""; // TODO: real todo after 5-quote raw string\n',
+            'var s = $"Total: {\n    // Don\'t format twice.\n    /* Don\'t close } early */\n    items.Count()\n}";\nDebugger.Break();\n// TODO: implement\n',
+        ]
+        for snippet in cs_lexer_bad:
+            res = diff_check.check_diff(_mk_diff("src/Lex.cs", snippet), no_budget=True)
+            self.assertIn("DIFF-STUB-TODO", _codes(res["errors"]), msg=snippet)
+        res_interp_comment = diff_check.check_diff(_mk_diff("src/Lex.cs", cs_lexer_bad[-1]), no_budget=True)
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_comment["errors"]))
+
+        # Executable code inside interpolation expressions is scanned while inner string literals and formats stay masked.
+        res_interp_dbg = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"debug launched: {global::System.Diagnostics.Debugger.Launch()}";\n'),
+            no_budget=True,
+        )
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_dbg["errors"]))
+        res_interp_fmt = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"{1:/*}";\nDebugger.Break();\n'),
+            no_budget=True,
+        )
+        self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(res_interp_fmt["errors"]))
+        res_interp_str_ok = diff_check.check_diff(
+            _mk_diff("src/Lex.cs", 'var s = $"label: {Format("Debugger.Launch()")}";\n'),
+            no_budget=True,
+        )
+        self.assertTrue(res_interp_str_ok["ok"], msg=res_interp_str_ok["errors"])
+
+        cs_raw_embedded = 'var s = """has "quoted" // TODO: not a comment""";\n'
+        self.assertTrue(diff_check.check_diff(_mk_diff("src/Lex.cs", cs_raw_embedded), no_budget=True)["ok"])
+
+        # 2. C# skip/suppression/catch bypasses & false-positive protections.
+        cs_bad = [
+            ("MyApp.Tests/A.cs", '[Trait("a", "b"), Fact(Skip = "wip")]\npublic void M() {}', "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/A.cs", '[\n    Fact(Skip = "wip")\n]\npublic void M() {}', "DIFF-TEST-SKIP"),
+            ("MyApp.Tests/A.cs", '[Fact(SkipWhen = nameof(IsCi))]\npublic void M() {}', "DIFF-TEST-SKIP"),
+            ("src/A.cs", '[Obsolete, SuppressMessage("Naming", "CA1711")]\npublic class X {}', "DIFF-SUPPRESSION"),
+            ("src/A.cs", '[\n    SuppressMessage("Naming", "CA1711")\n]\npublic class X {}', "DIFF-SUPPRESSION"),
+            ("src/A.cs", '/// </summary>\n#pragma warning disable CS0168\nvar x = 1;', "DIFF-SUPPRESSION"),
+            ("src/A.cs", "public void F() { try { Work(); } catch (Exception) { } }", "DIFF-SILENT-CATCH"),
+            ("src/A.cs", "try { Work(); } catch { } finally { Cleanup(); }", "DIFF-SILENT-CATCH"),
+            ("src/A.cs", "try { A(); } catch (IOException) { } catch (Exception) { }", "DIFF-SILENT-CATCH"),
+            ("src/App.csproj", "<PropertyGroup>\n  <NoWarn>\n    CS8600\n  </NoWarn>\n</PropertyGroup>", "DIFF-SUPPRESSION"),
+            ("src/App.csproj", "<Nullable>enable</Nullable> <!-- enable NRT -->\n<NoWarn>CS8600</NoWarn>", "DIFF-SUPPRESSION"),
+            (".editorconfig", "dotnet_analyzer_diagnostic.category-Security.severity = none", "DIFF-SUPPRESSION"),
+        ]
+        for path, snippet, code in cs_bad:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {path}: {snippet!r}")
+
+        # Diff-mode inner-line additions on existing multi-line Theory & catch blocks must still catch.
+        inner_skip_diff = (
+            "diff --git a/MyApp.Tests/A.cs b/MyApp.Tests/A.cs\n--- a/MyApp.Tests/A.cs\n+++ b/MyApp.Tests/A.cs\n"
+            "@@ -1,4 +1,5 @@\n [Theory(\n     DisplayName = \"x\",\n+    Skip = \"wip\"\n )]\n public void M() {}\n"
+        )
+        self.assertIn("DIFF-TEST-SKIP", _codes(diff_check.check_diff(inner_skip_diff, no_budget=True)["errors"]))
+
+        inner_catch_diff = (
+            "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n"
+            "@@ -1,5 +1,5 @@\n try { Work(); }\n catch (Exception ex)\n {\n-    Log(ex);\n+    _ = ex;\n }\n"
+        )
+        self.assertIn("DIFF-SILENT-CATCH", _codes(diff_check.check_diff(inner_catch_diff, no_budget=True)["errors"]))
+
+        cs_ok = [
+            ("MyApp.Tests/A.cs", '[Fact(DisplayName = "Skip = true parses")]\npublic void M() { Assert.True(ok); }'),
+            ("MyApp.Tests/A.cs", "enum Mode { Auto, Explicit, Ignore }\nvar x = Parse(v, Ignore, true); var y = dict[Ignore];"),
+            ("src/A.cs", "try { Work(); }\ncatch (Exception ex)\nwhen (ex is TimeoutException) { }"),
+            ("src/A.cs", "// Public DTOs self-documented.\n#pragma warning disable 1591\npublic class Dto {}"),
+            ("src/A.cs", '[SuppressMessage("Naming", "CA1711", Justification = """Matches wire format""")]\npublic class Wire {}'),
+            ("src/A.cs", '[SuppressMessage("Naming", "CA1711", Justification = Reasons.WireFormat)]\npublic class Wire2 {}'),
+            ("src/App.csproj", "<!--\n  <NoWarn>CS8600</NoWarn>\n-->\n<PropertyGroup />"),
+            ("src/App.csproj", "<!--\n  Required for NuGet.\n-->\n<NoWarn>CS1591</NoWarn>"),
+            (".editorconfig", "; Generated protobufs ignore CA1000.\ndotnet_diagnostic.CA1000.severity = none"),
+        ]
+        for path, snippet in cs_ok:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertTrue(res["ok"], msg=f"Unexpected FP for {path}: {snippet!r} -> {res['errors']}")
+
+        # 3. SQL hardening: nested block comments, single-line DO/AS $$, multiline data $$, escapes, T-SQL [], multiline stubs.
+        sql_bad = [
+            ("db/a.sql", "/* outer /* inner */ TODO: inside nested */", "DIFF-STUB-TODO"),
+            ("db/a.sql", "DO $$ BEGIN RAISE DEBUG 'x'; EXCEPTION WHEN OTHERS THEN NULL; END $$;", "DIFF-DEBUG-LEFTOVER"),
+            ("db/a.sql", "DO $$ BEGIN RAISE DEBUG 'x'; EXCEPTION WHEN OTHERS THEN NULL; END $$;", "DIFF-SILENT-CATCH"),
+            ("db/a.sql", "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not implemented'; END; $$;", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/a.sql", "INSERT INTO t VALUES ('can\\'t stop');\nRAISE DEBUG 'after escape';", "DIFF-DEBUG-LEFTOVER"),
+            ("db/a.sql", "SELECT [Customer's Name] FROM orders;\n-- TODO: real todo", "DIFF-STUB-TODO"),
+            ("db/a.sql", "RAISE EXCEPTION\n  'Not implemented yet';", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/a.sql", "SIGNAL SQLSTATE '45000'\n  SET MESSAGE_TEXT = 'not implemented';", "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/a.sql", 'SIGNAL SQLSTATE \'45000\' SET MESSAGE_TEXT = "not implemented";', "DIFF-STUB-NOT-IMPLEMENTED"),
+            ("db/a.sql", "DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN END;", "DIFF-SILENT-CATCH"),
+            ("db/a.sql", "SELECT 1; # TODO: implement", "DIFF-STUB-TODO"),
+            ("db/a.sql", "SELECT * FROM #temp_orders; RAISE DEBUG 'still caught';", "DIFF-DEBUG-LEFTOVER"),
+        ]
+        for path, snippet, code in sql_bad:
+            res = diff_check.check_diff(_mk_diff(path, snippet), no_budget=True)
+            self.assertIn(code, _codes(res["errors"]), msg=f"Expected {code} for {snippet!r}: {res['errors']}")
+
+        sql_ok = [
+            "/* outer /* inner */ RAISE DEBUG 'still commented'; */",
+            "INSERT INTO snippets(body) VALUES ($text$\n-- TODO: example shown to users\nRAISE DEBUG example\n$text$);",
+            'INSERT INTO snippets(body) VALUES ("RAISE DEBUG example");',
+            'INSERT INTO snippets(body) VALUES ("escaped \\"RAISE DEBUG\\" example");',
+            'INSERT INTO snippets(body) VALUES ("\n-- TODO: inside multiline double-quoted string\nRAISE DEBUG example\n");',
+            "SELECT [RAISE DEBUG] FROM t;",
+            "SELECT `RAISE DEBUG` FROM t;",
+            "SELECT 1; # RAISE DEBUG example",
+            "SELECT data #> '{a,b}' FROM events;",
+            "SELECT E'don\\'t stop -- TODO: not a comment';",
+            "RAISE EXCEPTION 'Invalid currency %', cur; -- legacy currencies were unimplemented in v1",
+            "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET @had_err = 1;",
+        ]
+        for snippet in sql_ok:
+            res = diff_check.check_diff(_mk_diff("db/ok.sql", snippet), no_budget=True)
+            self.assertTrue(res["ok"], msg=f"Unexpected SQL FP for {snippet!r}: {res['errors']}")
+
 
 if __name__ == "__main__":
     unittest.main()

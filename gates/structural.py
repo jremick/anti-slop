@@ -45,6 +45,10 @@ if _PKG_PARENT not in sys.path:
 
 from gates import architecture as _arch  # noqa: E402
 from gates import diff_check as _dc  # noqa: E402
+from gates import lang_cs as _cs  # noqa: E402
+from gates import lang_cs_structural as _cs_struct  # noqa: E402
+from gates import lang_sql as _sql  # noqa: E402
+from gates import lang_sql_structural as _sql_struct  # noqa: E402
 
 
 # [Heuristic] Starting structural thresholds; calibrate locally if needed.
@@ -65,6 +69,7 @@ EXCLUDED_SCAN_DIRS = frozenset({
     "node_modules",
     "dist",
     "build",
+    "obj",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
@@ -309,6 +314,8 @@ def _iter_repo_code_files(
         if skip_benchmark_sources and len(rel_parts) >= 2 and rel_parts[:2] == ("benchmarks", "sources"):
             continue
         rel_str = "/".join(rel_parts)
+        if _cs.is_dotnet_build_output_path(rel_parts, rel_str):
+            continue
         if not _dc._is_code_path(rel_str):
             continue
         if not include_tests and _dc._is_test_file(rel_str):
@@ -826,6 +833,32 @@ def check_test_theater_in_source(
                 i = max(j, i + 1)
                 continue
             i += 1
+        return findings
+
+    if _dc._is_cs_path(rel_path):
+        for start_ln, end_ln, kind in _cs_struct.find_cs_test_theater(source):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
+                continue
+            if kind == "tautological":
+                msg = f"{rel_path}:{start_ln} C# test only executes tautological assertion(s)."
+                rem = "Assert real return values or state changes instead of constant tautologies."
+            elif kind == "over_mocked":
+                msg = f"{rel_path}:{start_ln} C# test heavily mocks collaborators (>= 3 mocks) with zero real assertions."
+                rem = "Assert real return values or state transitions rather than relying solely on mock setups/verifications."
+            else:
+                msg = f"{rel_path}:{start_ln} C# test method has zero Assert/verification checks."
+                rem = "Add explicit Assert.* checks verifying the expected output or state change."
+            findings.append(
+                _finding(
+                    code="STRUCT-TEST-THEATER",
+                    severity=severity,
+                    file=rel_path,
+                    line=start_ln,
+                    message=msg,
+                    remediation=rem,
+                    meta={"kind": kind},
+                )
+            )
     return findings
 
 
@@ -1117,6 +1150,49 @@ def check_silent_fallbacks_in_source(
                                     meta={"kind": "js_catch_fallback"},
                                 )
                             )
+        return findings
+
+    if _dc._is_cs_path(rel_path):
+        for start_ln, end_ln, detail, meta in _cs_struct.find_cs_silent_fallbacks(
+            source, is_test=_dc._is_test_file(rel_path), sensitive_env_re=SENSITIVE_ENV_KEY_RE
+        ):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
+                continue
+            rem = (
+                "Fail closed with a clear startup error when required secrets or auth credentials are missing."
+                if meta.get("kind") == "sensitive_env_default"
+                else "Catch a specific expected exception or log/rethrow instead of returning a silent literal fallback."
+            )
+            findings.append(
+                _finding(
+                    code="STRUCT-SILENT-FALLBACK",
+                    severity=severity,
+                    file=rel_path,
+                    line=start_ln,
+                    message=f"{rel_path}:{start_ln} {detail}",
+                    remediation=rem,
+                    meta=meta,
+                )
+            )
+        return findings
+
+    if _dc._is_sql_path(rel_path):
+        raw_lines = source.splitlines()
+        code_only, _ = _sql.scan_sql_lines(raw_lines)
+        for start_ln, end_ln, dialect in _sql_struct.find_sql_silent_fallbacks(raw_lines, code_only):
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
+                continue
+            findings.append(
+                _finding(
+                    code="STRUCT-SILENT-FALLBACK",
+                    severity=severity,
+                    file=rel_path,
+                    line=start_ln,
+                    message=f"{rel_path}:{start_ln} SQL {dialect} handler silently returns a fallback literal without logging or re-raising.",
+                    remediation="Handle a specific error condition or re-raise/log the error instead of returning a silent default.",
+                    meta={"kind": "sql_catch_fallback", "dialect": dialect},
+                )
+            )
     return findings
 
 
@@ -1307,11 +1383,22 @@ def _blocks_for_path(path: str, source: str, min_stmts: int) -> List[Dict[str, A
         return _extract_py_blocks(path, source, min_stmts=min_stmts)
     if _dc._is_js_ts_path(path) or _dc._is_go_path(path):
         return _extract_c_like_blocks(path, source, min_lines=min_stmts)
+    if _dc._is_cs_path(path):
+        return _cs_struct.extract_cs_blocks(path, source, min_lines=min_stmts)
+    if _dc._is_sql_path(path):
+        return _sql_struct.extract_sql_blocks(path, source, min_lines=min_stmts)
     return []
 
 
 def _distinct_sites(left: dict, right: dict, min_stmts: int) -> bool:
     if left["file"] != right["file"]:
+        if (
+            _dc._is_sql_path(left["file"])
+            and _dc._is_sql_path(right["file"])
+            and left["function"] != "<block>"
+            and left["function"].lower() == right["function"].lower()
+        ):
+            return False  # Later SQL migration redefining the same routine.
         return True
     if left["function"] != "<block>" and left["function"] == right["function"]:
         return False
@@ -1954,6 +2041,53 @@ def check_god_growth_in_source(
                 i = max(j, i + 1)
                 continue
             i += 1
+        return findings
+
+    if _dc._is_cs_path(rel_path) or _dc._is_sql_path(rel_path):
+        raw_lines = source.splitlines()
+        is_cs = _dc._is_cs_path(rel_path)
+        code_lines, _ = _cs.scan_cs_lines(raw_lines) if is_cs else _sql.scan_sql_lines(raw_lines)
+        non_blank = sum(1 for ln in code_lines if ln.strip())
+        if max_file_lines > 0 and non_blank > max_file_lines and (net_loc_delta is None or net_loc_delta > 0):
+            delta_note = f" (grew +{net_loc_delta} net LOC)" if net_loc_delta is not None else ""
+            findings.append(
+                _finding(
+                    code="STRUCT-GOD-FILE",
+                    severity=severity,
+                    file=rel_path,
+                    line=1,
+                    message=(
+                        f"{rel_path} has {non_blank} non-blank code lines{delta_note}, exceeding the "
+                        f"{max_file_lines}-line modularity threshold [Heuristic]."
+                    ),
+                    remediation="Split distinct responsibilities into cohesive modules before growing this file further.",
+                    meta={"code_lines": non_blank, "threshold": max_file_lines},
+                )
+            )
+        routines = _cs_struct.find_cs_methods(code_lines) if is_cs else _sql_struct.find_sql_routines(raw_lines, code_lines)
+        for fn_name, start_ln, end_ln, fn_lines, branches in routines:
+            if added_lines is not None and not any(start_ln <= ln <= end_ln for ln in added_lines):
+                continue
+            reasons: List[str] = []
+            if max_func_lines > 0 and fn_lines > max_func_lines:
+                reasons.append(f"{fn_lines} code lines > {max_func_lines}")
+            if max_func_branches > 0 and branches > max_func_branches:
+                reasons.append(f"{branches} branches > {max_func_branches}")
+            if reasons:
+                findings.append(
+                    _finding(
+                        code="STRUCT-GOD-FUNCTION",
+                        severity=severity,
+                        file=rel_path,
+                        line=start_ln,
+                        message=(
+                            f"{rel_path}:{start_ln} function '{fn_name}' is growing too complex "
+                            f"({', '.join(reasons)}) [Heuristic]."
+                        ),
+                        remediation="Split the routine into smaller focused helpers with clear responsibilities.",
+                        meta={"function": fn_name, "code_lines": fn_lines, "branches": branches},
+                    )
+                )
     return findings
 
 
@@ -2399,12 +2533,20 @@ def check_commented_code_in_source(
     is_py = suffix == ".py"
     is_js = _dc._is_js_ts_path(rel_path)
     is_go = _dc._is_go_path(rel_path)
-    if not (is_py or is_js or is_go):
+    is_cs = _dc._is_cs_path(rel_path)
+    is_sql = _dc._is_sql_path(rel_path)
+    if not (is_py or is_js or is_go or is_cs or is_sql):
         return []
 
     if is_py:
         groups = _extract_py_pure_comment_groups(source)
         classifier = _classify_py_comment_line
+    elif is_cs:
+        groups = _cs_struct.extract_cs_pure_comment_groups(source)
+        classifier = _cs_struct.classify_cs_comment_line
+    elif is_sql:
+        groups = _sql_struct.extract_sql_pure_comment_groups(source)
+        classifier = _sql_struct.classify_sql_comment_line
     else:
         groups = _extract_c_like_pure_comment_groups(source)
         classifier = _classify_js_ts_comment_line if is_js else _classify_go_comment_line

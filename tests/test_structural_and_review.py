@@ -1106,6 +1106,244 @@ class PlainEnglishReviewAndCliTests(unittest.TestCase):
         self.assertTrue(rep_allowed["ok"], msg=rep_allowed["errors"])
         self.assertEqual(rep_allowed["warnings"], [])
 
+    def test_csharp_structural_detectors_and_primary_ctor_safety(self) -> None:
+        bad_test = (
+            "public sealed class BadTests\n{\n"
+            "    [Fact]\n    public void NoAssertions()\n    {\n        var x = 1 + 1;\n    }\n"
+            "    [Fact]\n    public void Tautology()\n    {\n        Assert.True(true);\n    }\n"
+            "    [Fact]\n    public void RealAssertion()\n    {\n        Assert.Equal(\"a\", \"b\");\n    }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("tests/BadTests.cs", bad_test)
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["assertion_free", "tautological"])
+
+        bad_cs = (
+            "public sealed class Svc\n{\n"
+            '    private readonly string _key = Environment.GetEnvironmentVariable("API_SECRET") ?? "dev-secret";\n'
+            "    public int Parse(string s)\n    {\n"
+            "        try { return int.Parse(s); }\n"
+            "        catch (Exception)\n        {\n            return 0;\n        }\n"
+            "    }\n"
+            "    /// <summary>\n"
+            "    /// var a = 1;\n"
+            "    /// var b = 2;\n"
+            "    /// return a + b;\n"
+            "    /// </summary>\n"
+            "    public int DocOk() => 1;\n"
+            "    // var old1 = Compute(1);\n"
+            "    // var old2 = Compute(2);\n"
+            "    // return old1 + old2;\n"
+            "}\n"
+        )
+        sf = structural.check_silent_fallbacks_in_source("src/Svc.cs", bad_cs)
+        self.assertEqual({f["meta"]["kind"] for f in sf}, {"sensitive_env_default", "cs_catch_fallback"})
+        cc = structural.check_commented_code_in_source("src/Svc.cs", bad_cs)
+        self.assertEqual(len(cc), 1)
+        self.assertGreater(cc[0]["line"], 15)  # XML doc comments ignored, // block caught.
+
+        # C# 12 primary-constructor class with small methods must NOT trigger STRUCT-GOD-FUNCTION.
+        body_lines = "\n".join(f"    public int M{i}() => {i};" for i in range(70))
+        primary_ctor_cls = f"public sealed class BigHolder(Dep dep)\n{{\n{body_lines}\n}}\n"
+        god = structural.check_god_growth_in_source("src/BigHolder.cs", primary_ctor_cls, max_file_lines=0)
+        self.assertEqual(god, [])
+
+    def test_sql_structural_detectors_and_migration_redefinition_dedup(self) -> None:
+        bad_sql = (
+            "CREATE FUNCTION app.calc(n integer) RETURNS jsonb LANGUAGE plpgsql AS $body$\n"
+            "BEGIN\n"
+            "  -- SELECT id FROM old_orders;\n"
+            "  -- UPDATE old_orders SET total = 0;\n"
+            "  -- DELETE FROM old_orders WHERE id = n;\n"
+            "  RETURN jsonb_build_object('n', n);\n"
+            "EXCEPTION WHEN OTHERS THEN\n"
+            "  RETURN '{}'::jsonb;\n"
+            "END;\n"
+            "$body$;\n"
+        )
+        sf = structural.check_silent_fallbacks_in_source("migrations/01.sql", bad_sql)
+        self.assertEqual(_codes(sf), {"STRUCT-SILENT-FALLBACK"})
+        cc = structural.check_commented_code_in_source("migrations/01.sql", bad_sql)
+        self.assertEqual(_codes(cc), {"STRUCT-COMMENTED-CODE"})
+
+        # Returning a real non-empty error string must NOT trigger STRUCT-SILENT-FALLBACK.
+        ok_sql = (
+            "CREATE FUNCTION app.safe_fn() RETURNS text LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  RETURN 'ok';\nEXCEPTION WHEN OTHERS THEN\n  RETURN 'Denied';\nEND;\n$$;\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("migrations/02.sql", ok_sql), [])
+
+        # Duplicated logic across DIFFERENT functions is flagged; redefining the SAME routine in a later migration is not.
+        shared_body = "\n".join(
+            f"  v_total := v_total + coalesce((entry->>'field_{i}')::numeric, 0);" for i in range(7)
+        )
+        mig1 = f"CREATE FUNCTION app.fn_a(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total;\nEND;\n$b$;\n"
+        mig2_redef = f"CREATE OR REPLACE FUNCTION app.fn_a(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total + 1;\nEND;\n$b$;\n"
+        mig3_copy = f"CREATE FUNCTION app.fn_b(entry jsonb) RETURNS numeric LANGUAGE plpgsql AS $b$\nBEGIN\n{shared_body}\n  RETURN v_total;\nEND;\n$b$;\n"
+        redef_hits = structural.check_duplicate_blocks({"m/01.sql": (mig1, None), "m/02.sql": (mig2_redef, None)})
+        self.assertEqual(redef_hits, [])
+        copy_hits = structural.check_duplicate_blocks({"m/01.sql": (mig1, None), "m/03.sql": (mig3_copy, None)})
+        self.assertEqual(_codes(copy_hits), {"STRUCT-DUPLICATE-BLOCK"})
+
+    def test_csharp_extended_test_theater_and_sql_multi_dialect_structural(self) -> None:
+        # NUnit ExpectedResult & MSTest ExpectedException pass; expression-bodied tautology & over-mocked fail.
+        cs_tests = (
+            "public sealed class EcoTests\n{\n"
+            "    [TestCase(2, ExpectedResult = 4)]\n    public int Doubles(int x) { return x * 2; }\n"
+            "    [TestMethod]\n    [ExpectedException(typeof(ArgumentException))]\n    public void RejectsBad() { Parse(null); }\n"
+            "    [Fact]\n    public void ExprTaut() => Assert.True(true);\n"
+            "    [Fact]\n    public void OverMocked()\n    {\n"
+            "        var a = new Mock<IA>(); var b = new Mock<IB>(); var c = new Mock<IC>();\n"
+            "        Run(a.Object, b.Object, c.Object);\n"
+            "        a.Verify(x => x.Go());\n"
+            "    }\n"
+            "    [Fact]\n    public void SmallMockVerifyOk()\n    {\n"
+            "        var a = new Mock<IA>();\n        Run(a.Object);\n        a.Verify(x => x.Go());\n"
+            "    }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("MyApp.Tests/EcoTests.cs", cs_tests)
+        self.assertEqual([f["meta"]["kind"] for f in tt], ["tautological", "over_mocked"])
+
+        # T-SQL parameterless CREATE OR ALTER PROC + BEGIN CATCH fallback (no semicolon),
+        # MySQL CONTINUE HANDLER fallback, and PL/pgSQL nested END IF inside WHEN OTHERS.
+        tsql = (
+            "CREATE OR ALTER PROC dbo.ProcessOrder @Id INT AS\nBEGIN\n"
+            + "\n".join(f"  IF @Id = {i} SET @x = {i};" for i in range(15))
+            + "\n  BEGIN TRY EXEC dbo.Work @Id END TRY\n  BEGIN CATCH\n    RETURN 0\n  END CATCH\nEND\nGO\n"
+        )
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/proc.sql", tsql)), {"STRUCT-SILENT-FALLBACK"})
+        god = structural.check_god_growth_in_source("db/proc.sql", tsql, max_file_lines=0)
+        self.assertEqual(_codes(god), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god[0]["meta"]["function"], "dbo.ProcessOrder")
+
+        mysql = "DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN RETURN NULL; END;\n"
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/m.sql", mysql)), {"STRUCT-SILENT-FALLBACK"})
+
+        pg_nested = (
+            "CREATE FUNCTION app.f(dbg boolean) RETURNS integer LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  RETURN 1;\nEXCEPTION WHEN OTHERS THEN\n"
+            "  IF dbg THEN\n    NULL;\n  END IF;\n  RETURN 0;\nEND;\n$$;\n"
+        )
+        self.assertEqual(_codes(structural.check_silent_fallbacks_in_source("db/p.sql", pg_nested)), {"STRUCT-SILENT-FALLBACK"})
+
+    def test_csharp_and_sql_structural_review_hardening(self) -> None:
+        # 1. FakeItEasy over-mocking caught; CollectionAssert/StringAssert/ClassicAssert,
+        # [ExpectedException] above [TestMethod], commented/string tautologies pass; multi-line InlineData caught.
+        cs_tests = (
+            "public sealed class HardenedTests\n{\n"
+            "    [Fact]\n    public void FakeItEasyOverMocked()\n    {\n"
+            "        var a = A.Fake<IA>(); var b = A.Fake<IB>(); var c = A.Fake<IC>();\n"
+            "        Run(a, b, c);\n"
+            "        A.CallTo(() => a.Go()).MustHaveHappened();\n"
+            "    }\n"
+            "    [TestMethod]\n    public void MstestAssertionsOk()\n    {\n"
+            "        CollectionAssert.AreEqual(a, b);\n        StringAssert.Contains(s, \"x\");\n"
+            "    }\n"
+            "    [Test]\n    public void NunitClassicOk() { ClassicAssert.AreEqual(1, x); }\n"
+            "    [ExpectedException(typeof(ArgumentException))]\n    [TestMethod]\n"
+            "    public void ExpectedAboveOk() { Parse(null); }\n"
+            "    [Fact]\n    public void StringAndCommentNotTautology()\n    {\n"
+            "        // Assert.True(true);\n"
+            "        Assert.Equal(\"Assert.True(true)\", Format());\n"
+            "    }\n"
+            "    [Theory]\n    [InlineData(\n        \"abc\"\n    )]\n"
+            "    public void MultilineInlineNoAssert(string s)\n    {\n        var n = s.Length;\n    }\n"
+            "    [Fact] public void SameLineTaut() { Assert.True(true); }\n"
+            "    [Fact] public void SameLineNoAssert() { var ExpectedResult = 1; }\n"
+            "    [TestCase(2, ExpectedResult = 4)] public int SameLineExpected(int x) { return x * 2; }\n"
+            "    [TestCase(1, 2)] public int SameLineParensNoAssert(int a, int b) { return a + b; }\n"
+            "    [Fact] public void ExprLambdaThrows() => Assert.Throws<ArgumentException>(() => { Parse(null); });\n"
+            "    [Fact]\n    public void ExprMultilineLambdaThrows() => Assert.Throws<ArgumentException>(() => {\n"
+            "        var x = Parse(null);\n        Use(x);\n    });\n"
+            "    [Fact] public void ExprLambdaNoAssert() => RunAction(() => { var x = 1; });\n"
+            "    [Fact] public void BlockWithLambdaTaut() { Action a = () => { var x = 1; }; Assert.True(true); }\n"
+            "    [\n        Fact\n    ]\n    public void MultilineBracketListTaut() { Assert.True(true); }\n"
+            "    [\n        Theory,\n        InlineData(new[] { 1 })\n    ] public void MultilineBracketListSameLineNoAssert(int[] a) { var x = a[0]; }\n"
+            "}\n"
+        )
+        tt = structural.check_test_theater_in_source("MyApp.Tests/HardenedTests.cs", cs_tests)
+        self.assertEqual(
+            [f["meta"]["kind"] for f in tt],
+            [
+                "over_mocked", "assertion_free", "tautological", "assertion_free",
+                "assertion_free", "assertion_free", "tautological", "tautological", "assertion_free",
+            ],
+        )
+
+        # 2. C# & SQL silent-fallback comment/same-line FP protections + dialect-accurate wording.
+        cs_ok_sf = (
+            "public class S {\n"
+            "    public int A() { try { return 0; } catch (Exception ex) { Handle(ex); } return 1; }\n"
+            "    public int B() {\n"
+            "        try { return Work(); }\n"
+            "        catch (Exception ex) {\n"
+            "            Handle(ex); // never return 0;\n"
+            "        }\n"
+            "        return 1;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("src/S.cs", cs_ok_sf), [])
+
+        sql_ok_sf = (
+            "BEGIN RETURN 0; EXCEPTION WHEN OTHERS THEN v_err := SQLERRM; END;\n"
+            "BEGIN CATCH\n  SET @handled = 1; -- do not RETURN 0;\nEND CATCH\n"
+        )
+        self.assertEqual(structural.check_silent_fallbacks_in_source("db/ok.sql", sql_ok_sf), [])
+
+        tsql_sf = structural.check_silent_fallbacks_in_source("db/c.sql", "BEGIN CATCH\n  RETURN 0\nEND CATCH\n")
+        self.assertEqual(len(tsql_sf), 1)
+        self.assertIn("BEGIN CATCH", tsql_sf[0]["message"])
+
+        # 3. SQL quoted/backticked identifiers preserved: routine names accurate, different tables don't FP,
+        # backticked real duplicates caught, and quoted-vs-unquoted same routine deduplicated.
+        mysql_big = (
+            "CREATE PROCEDURE `db`.`my_big_proc`()\nBEGIN\n"
+            + "\n".join(f"  IF x = {i} THEN SET y = {i}; END IF;" for i in range(15))
+            + "\nEND;\n"
+        )
+        god_mysql = structural.check_god_growth_in_source("db/m.sql", mysql_big, max_file_lines=0)
+        self.assertEqual(god_mysql[0]["meta"]["function"], "db.my_big_proc")
+
+        distinct_users = (
+            "CREATE PROCEDURE `sync_users`()\nBEGIN\n"
+            + "\n".join(f"  UPDATE `users` SET `col_user_{i}` = TRIM(`col_user_{i}`), `updated_at` = NOW() WHERE `user_id` = {i};" for i in range(7))
+            + "\nEND;\n"
+        )
+        distinct_invoices = (
+            "CREATE PROCEDURE `sync_invoices`()\nBEGIN\n"
+            + "\n".join(f"  UPDATE `invoices` SET `col_inv_{i}` = TRIM(`col_inv_{i}`), `billed_at` = NOW() WHERE `invoice_id` = {i};" for i in range(7))
+            + "\nEND;\n"
+        )
+        dup_invoices = distinct_users.replace("`sync_users`", "`sync_users_copy`")
+        self.assertEqual(structural.check_duplicate_blocks({"m/u.sql": (distinct_users, None), "m/i.sql": (distinct_invoices, None)}), [])
+        self.assertEqual(_codes(structural.check_duplicate_blocks({"m/u.sql": (distinct_users, None), "m/c.sql": (dup_invoices, None)})), {"STRUCT-DUPLICATE-BLOCK"})
+
+        quoted_redef = distinct_users.replace("`sync_users`", '"sync_users"')
+        self.assertEqual(structural.check_duplicate_blocks({"m/u1.sql": (distinct_users, None), "m/u2.sql": (quoted_redef, None)}), [])
+
+        # 4. T-SQL CASE..END inside procedure, `-- $$` comment inside PL/pgSQL, and ALTER OWNER TO do not truncate/steal routines.
+        tsql_case = (
+            "CREATE PROC dbo.CaseProc AS\nBEGIN\n"
+            "  SELECT CASE WHEN a = 1 THEN 'x' ELSE 'y' END FROM t;\n"
+            + "\n".join(f"  IF @x = {i} SET @y = {i};" for i in range(15))
+            + "\nEND\nGO\n"
+        )
+        god_case = structural.check_god_growth_in_source("db/case.sql", tsql_case, max_file_lines=0)
+        self.assertEqual(_codes(god_case), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god_case[0]["meta"]["function"], "dbo.CaseProc")
+
+        pg_comment_dollar = (
+            "ALTER FUNCTION app.old_fn(int) OWNER TO app_role;\n"
+            "CREATE FUNCTION app.real_fn() RETURNS void LANGUAGE plpgsql AS $$\n"
+            "BEGIN\n  -- avoid nested $$ tags here\n"
+            + "\n".join(f"  IF x = {i} THEN PERFORM work({i}); END IF;" for i in range(15))
+            + "\nEND;\n$$;\n"
+        )
+        god_pg = structural.check_god_growth_in_source("db/pg.sql", pg_comment_dollar, max_file_lines=0)
+        self.assertEqual(_codes(god_pg), {"STRUCT-GOD-FUNCTION"})
+        self.assertEqual(god_pg[0]["meta"]["function"], "app.real_fn")
+
 
 if __name__ == "__main__":
     unittest.main()

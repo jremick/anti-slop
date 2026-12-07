@@ -33,6 +33,8 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 from gates import diff_check as _dc  # noqa: E402
+from gates import lang_cs as _cs  # noqa: E402
+from gates import lang_cs_structural as _cs_struct  # noqa: E402
 
 
 DEFAULT_MIN_SCATTER_MODULES = 3
@@ -45,6 +47,7 @@ EXCLUDED_SCAN_DIRS = frozenset({
     "node_modules",
     "dist",
     "build",
+    "obj",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
@@ -289,7 +292,7 @@ def _is_supported_arch_module(rel_path: str) -> bool:
     if _is_test_or_excluded_module(rel_path):
         return False
     suffix = Path(rel_path).suffix.lower()
-    return suffix == ".py" or _dc._is_js_ts_path(rel_path)
+    return suffix == ".py" or _dc._is_js_ts_path(rel_path) or _dc._is_cs_path(rel_path)
 
 
 def _bench_case_prefix(rel_path: str) -> Optional[str]:
@@ -332,6 +335,8 @@ def _collect_production_sources(
                 if any(part in EXCLUDED_SCAN_DIRS for part in rel_parts):
                     continue
                 rel = "/".join(rel_parts)
+                if _cs.is_dotnet_build_output_path(rel_parts, rel):
+                    continue
                 if len(rel_parts) >= 2 and rel_parts[:2] == ("benchmarks", "sources"):
                     if not bench_prefixes or not any(rel.startswith(p) for p in bench_prefixes):
                         continue
@@ -1929,6 +1934,8 @@ def check_boundary_scatter(
             reads = _extract_py_env_reads(text)
         elif _dc._is_js_ts_path(rel):
             reads = _extract_js_ts_env_reads(text)
+        elif _dc._is_cs_path(rel):
+            reads = _cs_struct.extract_cs_env_reads(text)
         else:
             continue
         for key, lines in reads.items():

@@ -527,6 +527,14 @@ class PackagingMetadataTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^-\s+id:\s+anti-slop-diff-lock-tests\s*$")
         self.assertRegex(text, r"(?m)^-\s+id:\s+anti-slop-review\s*$")
         self.assertRegex(text, r"(?m)^\s+entry:\s+anti-slop-review\s*$")
+        file_patterns = re.findall(r"(?m)^\s+files:\s+'([^']+)'\s*$", text)
+        self.assertEqual(len(file_patterns), 3)
+        for sample in (
+            "src/app.py", "src/app.ts", "src/App.cs", "migrations/01.sql",
+            "src/App.csproj", "Directory.Build.props", "Directory.Build.targets", ".editorconfig", "README.md",
+        ):
+            for pat in file_patterns:
+                self.assertRegex(sample, pat, msg=f"pre-commit hook regex {pat!r} missed {sample!r}")
 
         # Verify pre-commit positional invocation contract against gates/review.py directly.
         with tempfile.TemporaryDirectory() as tmp:

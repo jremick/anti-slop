@@ -41,6 +41,8 @@ if _PKG_PARENT not in sys.path:
     sys.path.insert(0, _PKG_PARENT)
 
 from gates import diff_check as _dc  # noqa: E402
+from gates import lang_cs as _cs  # noqa: E402
+from gates import lang_sql as _sql  # noqa: E402
 from gates import structural as _struct  # noqa: E402
 from gates.git_diff import readable_patch  # noqa: E402
 
@@ -70,6 +72,7 @@ EXCLUDED_SCAN_DIRS = frozenset({
     "node_modules",
     "dist",
     "build",
+    "obj",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
@@ -581,28 +584,35 @@ def _strip_comments_for_path(text: str, rel_path: str) -> str:
         return _strip_py_comments_preserve_lines(text)
     if _dc._is_js_ts_path(rel_path) or _dc._is_go_path(rel_path):
         return _strip_c_like_comments_preserve_lines(text)
+    if _dc._is_cs_path(rel_path):
+        return "\n".join(_cs.strip_cs_comments(text.splitlines())) + ("\n" if text.endswith("\n") else "")
+    if _dc._is_sql_path(rel_path):
+        return "\n".join(_sql.strip_sql_comments(text.splitlines())) + ("\n" if text.endswith("\n") else "")
     return text
 
 
-def _glob_targets_languages(file_glob: str) -> Tuple[bool, bool]:
-    """Return (strip_python_comments, strip_c_like_comments) inferred from file_glob."""
+def _glob_targets_languages(file_glob: str) -> Tuple[bool, bool, bool]:
+    """Return (strip_python, strip_c_like, strip_sql) inferred from file_glob."""
     pats = [p.strip().lower() for p in (file_glob or "").split(",") if p.strip()]
     if not pats:
-        return True, True
+        return True, True, False
     py = False
     clike = False
-    clike_exts = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go")
+    sql = False
+    clike_exts = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".cs")
     for p in pats:
         if p.endswith(".py"):
             py = True
         elif any(p.endswith(ext) for ext in clike_exts):
             clike = True
+        elif p.endswith(".sql"):
+            sql = True
         elif p.endswith((".md", ".markdown", ".txt", ".json", ".yml", ".yaml", ".toml")):
             continue
         else:
             py = True
             clike = True
-    return py, clike
+    return py, clike, sql
 
 
 def _should_ignore_code_comments(
@@ -612,12 +622,14 @@ def _should_ignore_code_comments(
     file_glob: str = "*.py",
 ) -> bool:
     """Ignore comments on code scans unless the captured bad example itself targets a comment."""
-    strip_py, strip_clike = _glob_targets_languages(file_glob)
+    strip_py, strip_clike, strip_sql = _glob_targets_languages(file_glob)
     cleaned = bad_example
     if strip_py:
         cleaned = _strip_py_comments_preserve_lines(cleaned)
     if strip_clike:
         cleaned = _strip_c_like_comments_preserve_lines(cleaned)
+    if strip_sql:
+        cleaned = "\n".join(_sql.strip_sql_comments(cleaned.splitlines()))
     return bool(_find_pattern_hits_in_text(cleaned, compiled, match_mode))
 
 
@@ -674,6 +686,8 @@ def _iter_repo_matching_files(
         if len(rel_parts) >= 2 and rel_parts[:2] == ("benchmarks", "sources"):
             continue
         rel = "/".join(rel_parts)
+        if _cs.is_dotnet_build_output_path(rel_parts, rel):
+            continue
         if not include_tests and not glob_targets_tests and _dc._is_test_file(rel):
             continue
         if _matches_file_glob(rel, file_glob):
@@ -1773,6 +1787,8 @@ def _is_excluded_mining_path(rel_path: str) -> bool:
     norm = _dc._normalize_relpath(rel_path)
     parts = Path(norm).parts
     if any(part in EXCLUDED_SCAN_DIRS for part in parts):
+        return True
+    if _cs.is_dotnet_build_output_path(parts, norm):
         return True
     if len(parts) >= 2 and parts[:2] == ("benchmarks", "sources"):
         return True
