@@ -9,7 +9,7 @@
 
 Piling more prose rules into `AGENTS.md` or `CLAUDE.md` raises token cost and still lets shortcuts slip through—and once a shortcut lands in your repo, future agent turns imitate it. `anti-slop` enforces deterministic, fail-closed diff checks mid-turn before the agent finishes, explains structural risks in plain English, and re-enforces base-branch policy in CI.
 
-> **`v1.0.0-rc.2`** · Python 3.11+ standard library only (`0` third-party dependencies) · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Cross-family audited with a transparent [Threat Model](#threat-model--known-bypasses) and reproducible benchmarks.
+> **`v1.0.0-rc.3`** · Python 3.11+ standard library only (`0` third-party dependencies) · Works with **Claude Code**, **Codex**, **Antigravity**, `pre-commit`, and **GitHub Actions** · Cross-family audited with a transparent [Threat Model](#threat-model--known-bypasses) and reproducible benchmarks.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hook-loop-dark.svg">
@@ -54,15 +54,15 @@ Compounding Slop Risks (Review Before Merging)
 
 ### 1. Install once and wire your coding agent
 
-Install the zero-dependency CLI (`v1.0.0-rc.2`) and wire blocking mid-turn hooks plus the workflow skill. Preview config edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`). [Agent workflow skill](skills/anti-slop/SKILL.md)
+Install the zero-dependency CLI (`v1.0.0-rc.3`) and wire blocking mid-turn hooks plus the workflow skill. Preview config edits safely with `--dry-run` first (existing configs back up to `*.bak-antislop`). [Agent workflow skill](skills/anti-slop/SKILL.md)
 
 ```bash
-uv tool install git+https://github.com/jremick/anti-slop@v1.0.0-rc.2
+uv tool install git+https://github.com/jremick/anti-slop@v1.0.0-rc.3
 anti-slop hook --install claude --dry-run && anti-slop skill install claude --dry-run
 anti-slop hook --install claude && anti-slop skill install claude   # or: antigravity | codex
 ```
 
-Prefer zero global install? Run `uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.2 anti-slop` (or `uv tool install .` from a local checkout).
+Prefer zero global install? Run `uvx --from git+https://github.com/jremick/anti-slop@v1.0.0-rc.3 anti-slop` (or `uv tool install .` from a local checkout).
 
 ### 2. Ask your agent in plain English
 
@@ -85,7 +85,7 @@ The Action reads policy and lock files from the resolved base commit, so it need
   with:
     fetch-depth: 0
     persist-credentials: false
-- uses: jremick/anti-slop@v1.0.0-rc.2
+- uses: jremick/anti-slop@v1.0.0-rc.3
   with:
     no-budget: "true"
     check-pr-body: "true"
@@ -108,7 +108,7 @@ The Action reads policy and lock files from the resolved base commit, so it need
 ```yaml
 repos:
   - repo: https://github.com/jremick/anti-slop
-    rev: v1.0.0-rc.2
+    rev: v1.0.0-rc.3
     hooks:
       - id: anti-slop-diff
       # Or opt in to plain-English review (shortcuts + structural/architectural + learned rules):

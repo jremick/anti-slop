@@ -502,7 +502,7 @@ class PackagingMetadataTests(unittest.TestCase):
             wf_text = (REPO_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
             for py_ver in ("'3.11'", "'3.12'", "'3.13'"):
                 self.assertIn(py_ver, wf_text)
-            self.assertIn("actions/setup-node@v4", wf_text)
+            self.assertIn("actions/setup-node@v7", wf_text)
             self.assertIn("node-version: '24'", wf_text)
             self.assertIn("dogfood-action:", wf_text)
             self.assertIn("uses: ./", wf_text)
