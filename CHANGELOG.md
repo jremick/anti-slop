@@ -1,8 +1,8 @@
 # Changelog
 
-`VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `1.0.0-rc.3`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
+`VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `1.0.0-rc.4`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
 
-## Unreleased
+## 1.0.0-rc.4 — 12 December 2026
 
 - Staged hooks read the Git index and branch reviews read `HEAD` for changed files and Markdown link targets. Supplied patches use local file context only when it matches the patch.
 - Preserve real `a/` and `b/` directories. Check both ends of renames for test locks. The default pre-commit hook honors repository locks, and all three hooks check staged paths including deletions and non-code fixtures.

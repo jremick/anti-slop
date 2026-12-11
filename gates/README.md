@@ -21,7 +21,7 @@ The Python gates use only the Python 3.11+ standard library. Each command docume
 - [hooks/](hooks/README.md): Portable 3-CLI lifecycle hooks (`anti-slop hook` / `anti-slop-hook`, including `--install claude|antigravity|codex --dry-run` and strictly opt-in zero-code/zero-secret local telemetry to `<repo>/.anti-slop/telemetry.jsonl`) wrapping `gates/diff_check.py` outside the model context window.
 - [model_deltas.json](model_deltas.json): Strictly delta-only per-model harness overlays (`D-AST`, `D-SOL`, `D-OPU`, `D-FAB`, `D-NEO`) with stable IDs, falsification checks, valid neighbouring cases, and effort routing. Keep outside `standard/core.md`.
 - [vale/.vale.ini](vale/.vale.ini): Warning-first Vale configuration implementing the deterministic subset of Cursor `unslop` across [Openers.yml](vale/styles/AntiSlop/Openers.yml), [Closers.yml](vale/styles/AntiSlop/Closers.yml), [ADRStructure.yml](vale/styles/AntiSlop/ADRStructure.yml), [Vocab.yml](vale/styles/AntiSlop/Vocab.yml), and [Phrasing.yml](vale/styles/AntiSlop/Phrasing.yml).
-- [ci-ratchet.yml](ci-ratchet.yml): Opt-in GitHub Actions workflow template showcasing the reusable composite action (`action.yml` / `uses: jremick/anti-slop@v1.0.0-rc.3`), `uvx`, and vendored script execution across four independent modular jobs (`diff-gate`, `api-config-gate`, `code-hygiene-ratchet`, `prose-vale-ratchet`).
+- [ci-ratchet.yml](ci-ratchet.yml): Opt-in GitHub Actions workflow template showcasing the reusable composite action (`action.yml` / `uses: jremick/anti-slop@v1.0.0-rc.4`), `uvx`, and vendored script execution across four independent modular jobs (`diff-gate`, `api-config-gate`, `code-hygiene-ratchet`, `prose-vale-ratchet`).
 
 ## Quick Usage
 
@@ -29,7 +29,7 @@ The Python gates use only the Python 3.11+ standard library. Each command docume
 
 `pyproject.toml` exposes the unified `anti-slop` CLI (`review`, `audit`, `diff`, `learn`, `mutate`, `verify`, `hook`, `api`, `skill`) alongside the eight direct console scripts (`anti-slop-diff`, `anti-slop-review`, `anti-slop-audit`, `anti-slop-learn`, `anti-slop-mutate`, `anti-slop-verify`, `anti-slop-hook`, `anti-slop-api`), while root `action.yml` and `.pre-commit-hooks.yaml` enable CI and local hooks.
 
-Install the CLI from the release tag or a reviewed checkout, then run these commands from the project you want to check. The GitHub Actions and pre-commit examples target the `v1.0.0-rc.3` tag. [Installation guide](../README.md#start-in-60-seconds)
+Install the CLI from the release tag or a reviewed checkout, then run these commands from the project you want to check. The GitHub Actions and pre-commit examples target the `v1.0.0-rc.4` tag. [Installation guide](../README.md#start-in-60-seconds)
 
 ```bash
 # Plain-English review of current git changes (shortcuts + structural/architectural slop + learned rules)
@@ -66,7 +66,7 @@ anti-slop skill install claude --dry-run
 GitHub Actions (drop-in via `action.yml`; optional opt-in inputs `structural`, `strict-structural`, `explain`, `learned-rules`, and `exclude` default off for backward compatibility):
 
 ```yaml
-- uses: jremick/anti-slop@v1.0.0-rc.3
+- uses: jremick/anti-slop@v1.0.0-rc.4
   with:
     no-budget: 'true'
     # Optional opt-ins:
@@ -86,14 +86,14 @@ Local `pre-commit` (via `.pre-commit-hooks.yaml`; also exposes opt-in `anti-slop
 ```yaml
 repos:
   - repo: https://github.com/jremick/anti-slop
-    rev: v1.0.0-rc.3
+    rev: v1.0.0-rc.4
     hooks:
       - id: anti-slop-diff
       # Or opt in to plain-English review (shortcuts + structural/architectural warnings + learned rules):
       # - id: anti-slop-review
 ```
 
-In the unreleased manifest, `anti-slop-diff` honors `lock_tests` (off by default). `anti-slop-diff-lock-tests` forces the lock on. All three hooks check staged paths for protection, including deleted files and rename sources. They inspect the whole contents of selected source files, Markdown and test configuration. Keep `--` last when overriding hook arguments so filenames beginning with a dash stay positional.
+`anti-slop-diff` honors `lock_tests` (off by default). `anti-slop-diff-lock-tests` forces the lock on. All three hooks check staged paths for protection, including deleted files and rename sources. They inspect the whole contents of selected source files, Markdown and test configuration. Keep `--` last when overriding hook arguments so filenames beginning with a dash stay positional.
 
 ### 2. Validate Model API and Harness Configs
 
@@ -181,7 +181,7 @@ Load `standard/core.md` alone for the `core-rules` condition. For `model-control
 
 Adopt gates one job at a time rather than enabling a full linter stack on Day 1:
 
-1. **Start with zero-dependency gates:** Enable `diff-gate` (via `uses: jremick/anti-slop@v1.0.0-rc.3` with `no-budget: 'true'`) and `api-config-gate` from `gates/ci-ratchet.yml`. These require only Python stdlib and catch objective failures (HTTP 400 API traps, silent Fable downgrades, stub placeholders, locked test edits, test-skip waivers, unjustified suppressions, silent broad catches, debug leftovers, hardcoded host paths, chatbot openers/closers, newly added broken local doc paths).
+1. **Start with zero-dependency gates:** Enable `diff-gate` (via `uses: jremick/anti-slop@v1.0.0-rc.4` with `no-budget: 'true'`) and `api-config-gate` from `gates/ci-ratchet.yml`. These require only Python stdlib and catch objective failures (HTTP 400 API traps, silent Fable downgrades, stub placeholders, locked test edits, test-skip waivers, unjustified suppressions, silent broad catches, debug leftovers, hardcoded host paths, chatbot openers/closers, newly added broken local doc paths).
 2. **Add warning-first prose checks:** Enable `prose-vale-ratchet` on changed Markdown files. Only `AntiSlop.Openers` and `AntiSlop.Closers` block by default (`level: error`). `AntiSlop.Vocab`, `AntiSlop.Phrasing`, `AntiSlop.ADRStructure`, and `DIFF-DECORATIVE-EMOJI` default to `warning`.
 3. **Layer stack-specific code ratchets:** Enable only the `code-hygiene-ratchet` tools matching your stack (`ruff`/`vulture` for Python, `knip` for JS/TS, `jscpd` for duplicate blocks) scoped strictly to changed files so legacy debt does not block active PRs.
 

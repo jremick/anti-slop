@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Report security defects affecting `main`, the `v1.0.0-rc.3` release candidate, or the `0.9.x` release line. Earlier development releases are unsupported.
+Report security defects affecting `main`, the `v1.0.0-rc.4` release candidate, or the `0.9.x` release line. Earlier development releases are unsupported.
 
 ## Report a vulnerability
 

@@ -140,7 +140,7 @@ anti-slop verify --json
 
 ### Recipe Schema Reference
 
-The development version validates the entire recipe before starting services or commands. Unknown keys, assertions for the wrong check kind and non-finite numbers in a recipe cause exit 2 without writing a receipt. A non-finite number in output under JSON verification fails that check. A service with `ready_status` must include `ready_url`. Ad-hoc assertions require the corresponding check. `--expect-json` applies to HTTP when `--http-get` is present and to command stdout otherwise.
+The verifier validates the entire recipe before starting services or commands. Unknown keys, assertions for the wrong check kind and non-finite numbers in a recipe cause exit 2 without writing a receipt. A non-finite number in output under JSON verification fails that check. A service with `ready_status` must include `ready_url`. Ad-hoc assertions require the corresponding check. `--expect-json` applies to HTTP when `--http-get` is present and to command stdout otherwise.
 
 Omit `expect_json` to skip the subset assertion. Setting it to `null` explicitly requires a JSON null. For a file that must be absent, specify only `id`, `kind`, `path` and `must_exist` set to `false`.
 
