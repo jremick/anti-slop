@@ -118,6 +118,11 @@ class SelfLearningLoopTests(unittest.TestCase):
         learned_err = next(e for e in rev_res["errors"] if e["code"] == "LEARNED-L-001")
         self.assertIn("Float math on money amounts", learned_err["explanation"]["title"])
 
+        # An unrelated checkout cannot hide a matching addition in a supplied patch.
+        (self.root / "src/checkout.py").write_text("def bill(amount_cents):\n    return amount_cents\n")
+        stale = review.review_diff(bad_diff, repo_root=self.root)
+        self.assertIn("LEARNED-L-001", _codes(stale["errors"]))
+
         # Valid neighbouring diff passes cleanly!
         good_diff = (
             "diff --git a/src/metrics.py b/src/metrics.py\n"

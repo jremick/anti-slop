@@ -103,7 +103,9 @@ The Action reads policy and lock files from the resolved base commit, so it need
     #   benchmarks/sources/**
 ```
 
-**Local `pre-commit`** (`.pre-commit-hooks.yaml`):
+**Local `pre-commit`** (`.pre-commit-hooks.yaml`)
+
+The example pins RC.3. On that tag, choose `anti-slop-diff-lock-tests` to enforce a test lock. The [unreleased hooks](gates/README.md) also honor the repository’s `lock_tests` setting and check all staged paths for protection.
 
 ```yaml
 repos:
@@ -206,8 +208,8 @@ Anti-slop provides **guardrails for cooperative coding agents**. A local user or
 | Git state | Stop relies on the baseline file in `<git-dir>/anti-slop-sessions/` and active Git reflogs when excluding fetched upstream fast-forwards or merges (failing closed when reflogs are disabled). A writer can change the recorded starting revision or reflogs. The index flags `assume-unchanged` and `skip-worktree` can hide tracked edits. Untracked coverage follows Git’s ignore rules, including `.git/info/exclude`. The Action and local collectors request text hunks even when `.gitattributes` marks a file `-diff`. Checks on a supplied patch can inspect only the hunks it contains. |
 | Test selection and suppression | The gate checks literal focus and skip markers, common pytest collection edits, and selected Jest, Vitest and npm settings. It can miss aliases, computed selectors, plugins, environment overrides, and list entries added below an existing runner exclusion. A partial patch can omit the enclosing hook or configuration section. The opt-in test-edit lock (`--lock-tests` or `<repo>/.anti-slop/config.json` `lock_tests: true`) covers directories named `tests` and `.NET` `*.Tests` / `*.Specs` project directories. Projects using a directory named `test` can lock it explicitly via protected paths. Exception context managers and file-wide directives such as `@ts-nocheck` also need separate review. |
 | Policy and overrides | The hardened Action reads lock and rule policy from a resolved base ref. Keep the required check, workflow, ref, and action code under trusted control. The local benchmark flag and explicit allow options are operator inputs. Anyone controlling the invocation can change them. |
-| Verification | Run only trusted recipes and test commands. Recipe strings execute in a shell with the caller’s access. A stale listener can answer a readiness check. Service cleanup can be interrupted, and non-finite JSON numbers can evade numeric bounds. The saved checksum covers the recorded result and Git-state fingerprint. A writer can recompute it, and ignored inputs can change independently. Re-run the intended recipe in a controlled environment for a release decision. |
-| Mutation | The engine writes mutants to a temporary copy. The test command still runs with the caller’s OS permissions. Use a disposable, least-privileged runner for unfamiliar code. |
+| Verification | Run only trusted recipes and test commands. Recipe strings execute in a shell with the caller’s access. A stale listener can answer a readiness check. Service cleanup can be interrupted. The unreleased verifier rejects non-finite JSON numbers. On RC.3 they can evade numeric bounds. The saved checksum covers the recorded result and Git-state fingerprint. A writer can recompute it, and ignored inputs can change independently. Re-run the intended recipe in a controlled environment for a release decision. |
+| Mutation | The development version gives the baseline and each mutant a fresh temporary copy. RC.3 shares one copy between trials. The test command still runs with the caller’s OS permissions. Use a disposable, least-privileged runner for unfamiliar code. |
 | Audits and learned rules | A diff, spec, or PR summary can contain misleading instructions. A live auditor CLI inherits the caller’s environment and can use its configured tools. A claimed author identity, provider label, or `learn approve --by` name is unauthenticated. Manual responses, custom commands, unknown authors, and provider overrides report `enforcement="not_enforced"`. Protect approved policy in a separately reviewed base branch. |
 
 See the security policy for the supported release line and private reporting channel. [Security policy](SECURITY.md)

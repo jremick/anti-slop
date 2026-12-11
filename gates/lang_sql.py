@@ -63,20 +63,17 @@ def _consume_sql_quote_char(
 ) -> int:
     q = state["quote"]
     if line[i : i + 2] == q + q:
-        if preserve_strings:
-            chars.append(q + q)
+        chars.append(q + q if preserve_strings else "  ")
         return i + 2
     if _is_sql_backslash_escape(line, i, state):
-        if preserve_strings:
-            chars.append(line[i : i + 2])
+        chars.append(line[i : i + 2] if preserve_strings else "  ")
         return i + 2
     if line[i] == q:
         state["quote"] = ""
         state["backslash_escape"] = False
         chars.append(q)
         return i + 1
-    if preserve_strings:
-        chars.append(line[i])
+    chars.append(line[i] if preserve_strings else " ")
     return i + 1
 
 
@@ -105,10 +102,10 @@ def _consume_sql_multiline_state(
     if dtag:
         end_pos = line.find(dtag, i)
         if end_pos == -1:
-            if preserve_strings:
-                chars.append(line[i:])
+            chars.append(line[i:] if preserve_strings else " " * (len(line) - i))
             return len(line)
-        chars.append(line[i : end_pos + len(dtag)] if preserve_strings else "'")
+        token = line[i : end_pos + len(dtag)]
+        chars.append(token if preserve_strings else "'".rjust(len(token)))
         state["dollar_data_tag"] = ""
         return end_pos + len(dtag)
     return _consume_sql_quote_char(line, i, state, chars, preserve_strings)
@@ -132,7 +129,7 @@ def _open_sql_dollar(
         chars.append(tag)
         return dm.end()
     state["dollar_data_tag"] = tag
-    chars.append(tag if preserve_strings else "'")
+    chars.append(tag if preserve_strings else "'".ljust(len(tag)))
     return dm.end()
 
 
@@ -158,7 +155,7 @@ def _open_sql_bracket(line: str, i: int, chars: List[str], preserve_strings: boo
     keep = preserve_strings or (
         bool(SQL_SIMPLE_IDENT_RE.match(inner)) and inner.upper() not in SQL_RESERVED_IDENT_WORDS
     )
-    chars.append(line[i : close_b + 1] if keep else "[]")
+    chars.append(line[i : close_b + 1] if keep else "[" + " " * len(inner) + "]")
     return close_b + 1
 
 
@@ -255,29 +252,29 @@ def find_sql_todo_lines(comments: Sequence[Tuple[int, str]]) -> Set[int]:
     return {ln for ln, body in comments if SQL_TODO_RE.search(body)}
 
 
-def find_sql_not_implemented(raw_lines: Sequence[str], code_only: Sequence[str]) -> List[Tuple[int, str]]:
-    """Detect explicit not-implemented RAISE/THROW/RAISERROR/SIGNAL stubs (single- or multi-line)."""
-    comment_stripped = strip_sql_comments(raw_lines)
-    hits: List[Tuple[int, str]] = []
-    n = len(code_only)
-    for idx, code_line in enumerate(code_only):
-        m = SQL_NOT_IMPL_CALL_RE.search(code_line)
-        if not m:
-            continue
-        parts: List[str] = []
-        for j in range(idx, min(n, idx + 5)):
-            seg = comment_stripped[j]
-            if j == idx:
-                pos = seg.lower().find(m.group(0).split()[0].lower())
-                if pos != -1:
-                    seg = seg[pos:]
-            semi = seg.find(";")
-            if semi != -1:
-                parts.append(seg[: semi + 1])
-                break
-            parts.append(seg)
-        if SQL_NOT_IMPL_TEXT_RE.search(" ".join(parts)):
-            hits.append((idx + 1, "not-implemented SQL placeholder"))
+def find_sql_not_implemented(raw_lines: Sequence[str], code_only: Sequence[str]) -> List[Tuple[int, int]]:
+    """Inclusive line spans from each error call through its placeholder message."""
+    # String masking preserves width, so only real calls and statement separators
+    # in code determine which part of the literal-preserving text to inspect.
+    code = "\n".join(code_only)
+    calls = list(SQL_NOT_IMPL_CALL_RE.finditer(code))
+    if not calls:
+        return []
+    text = "\n".join(strip_sql_comments(raw_lines))
+    hits: List[Tuple[int, int]] = []
+    for i, call in enumerate(calls):
+        stop = calls[i + 1].start() if i + 1 < len(calls) else len(code)
+        semi = code.find(";", call.end(), stop)
+        if semi != -1:
+            stop = semi
+        else:
+            # Bound lookahead for unterminated statements and partial patches.
+            limit = re.match(r"(?:[^\n]*\n){5}", code[call.end():stop])
+            if limit:
+                stop = call.end() + limit.end()
+        message = SQL_NOT_IMPL_TEXT_RE.search(text, call.end(), stop)
+        if message:
+            hits.append((code.count("\n", 0, call.start()) + 1, code.count("\n", 0, message.end()) + 1))
     return hits
 
 

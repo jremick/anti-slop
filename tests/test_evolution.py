@@ -843,6 +843,14 @@ class EvolutionBenchmarkTests(unittest.TestCase):
         god_file_rep = {"case_id": "EV1", "passed": False, "metrics": dict(better[0], god_files=2)}
         self.assertEqual(evolution.compare_evolution_arms([clean_rep], [god_file_rep])["decision"], "DROP")
 
+    def test_evolution_mutants_never_inherit_baseline_or_sibling_outputs(self) -> None:
+        (self.root / "sample.py").write_text("def value(n):\n    if n > 1:\n        return n + 2\n    return n - 1\n")
+        command = "from pathlib import Path; p = Path('log'); assert not p.exists(); p.touch()"
+        report = evolution.run_mutation_suite(self.root, ["sample.py"], [sys.executable, "-c", command])
+        self.assertGreater(report["total"], 1)
+        self.assertEqual(report["survived"], report["total"])
+        self.assertEqual(report["killed"], 0)
+
     def test_mutation_grader_separates_timeout_and_runtime_failure(self) -> None:
         (self.root / "sample.py").write_text("def value():\n    return 2 - 1\n")
         for action, status in (("import time; time.sleep(2)", "timed_out"),

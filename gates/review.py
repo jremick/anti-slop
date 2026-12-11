@@ -474,6 +474,7 @@ def review_diff(
     pr_body: Optional[str] = None,
     learned_rules: Optional[Path | str] = None,
     policy_root: Optional[Path] = None,
+    revision: Optional[str] = None,
     exclude: Optional[Sequence[str]] = None,
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
@@ -488,7 +489,7 @@ def review_diff(
         diff_text, repo_root=repo_root, allow_test_edit=allow_test_edit,
         allow_test_skip=allow_test_skip, no_budget=no_budget, max_net_loc=max_net_loc,
         max_files=max_files, pr_body=pr_body, strict_prose=strict_prose,
-        policy_root=policy_root, learned_rules=learned_rules, exclude=exclude,
+        policy_root=policy_root, revision=revision, learned_rules=learned_rules, exclude=exclude,
         protect_paths=protect_paths, allow_protected_edit=allow_protected_edit,
         ignore_rules=ignore_rules,
     )
@@ -497,7 +498,7 @@ def review_diff(
     exclude_patterns = _dc._compile_exclude_patterns(merged_exclude)
     struct_diff = _dc._filter_unified_diff(diff_text, exclude_patterns) if exclude_patterns else diff_text
     struct_res = _struct.check_structural_diff(
-        struct_diff, repo_root=repo_root, strict_structural=strict_structural,
+        struct_diff, repo_root=repo_root, revision=revision, strict_structural=strict_structural,
         max_func_lines=max_func_lines, max_func_branches=max_func_branches,
         max_file_lines=max_file_lines, max_module_spread=max_module_spread,
     )
@@ -508,6 +509,7 @@ def review_files(
     files: Sequence[str | Path],
     *,
     repo_root: Optional[Path | str] = None,
+    pre_commit: bool = False,
     allow_test_edit: Optional[bool] = None,
     allow_test_skip: Optional[bool] = None,
     no_budget: bool = True,
@@ -526,7 +528,7 @@ def review_files(
 ) -> Dict[str, Any]:
     """Run surface + structural + approved learned checks on explicit files with plain-English explanations."""
     base = _dc.check_files(
-        files, repo_root=repo_root, allow_test_edit=allow_test_edit,
+        files, repo_root=repo_root, pre_commit=pre_commit, allow_test_edit=allow_test_edit,
         allow_test_skip=allow_test_skip, no_budget=no_budget, pr_body=pr_body,
         strict_prose=strict_prose, policy_root=policy_root, learned_rules=learned_rules,
         exclude=exclude, protect_paths=protect_paths, allow_protected_edit=allow_protected_edit,
@@ -651,6 +653,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--diff", default=None, help="Path to unified diff, or '-' for stdin.")
     parser.add_argument("--base", default=None, help="Git base ref to diff against (e.g., origin/main).")
     parser.add_argument("--no-untracked", action="store_true", help="Exclude untracked files when reviewing the git working tree.")
+    parser.add_argument("--pre-commit", action="store_true", help="Include all staged paths in file policy checks.")
     parser.add_argument("--files", nargs="+", default=None, help="Explicit files to review.")
     parser.add_argument("--repo-root", default=".", help="Repository root (default: '.').")
     test_edit_group = parser.add_mutually_exclusive_group()
@@ -721,9 +724,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             target_files.append(raw_f)
 
         with _dc.policy_snapshot(root, args.base, args.learned_rules) as (policy_root, learned_rules, base):
-            if target_files:
+            if args.pre_commit or target_files:
                 report = review_files(
-                    target_files,
+                    target_files, pre_commit=args.pre_commit,
                     repo_root=root,
                     allow_test_edit=args.allow_test_edit,
                     allow_test_skip=args.allow_test_skip,
@@ -750,6 +753,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             raise ValueError(f"Cannot collect git diff: {error}")
                 report = review_diff(
                     diff_text,
+                    revision="HEAD" if base is not None and args.diff is None else None,
                     repo_root=root,
                     allow_test_edit=args.allow_test_edit,
                     allow_test_skip=args.allow_test_skip,

@@ -28,7 +28,7 @@ SQL_NON_STRING_LITERAL_RETURN_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 SQL_CODE_STRING_RETURN_RE = re.compile(
-    r"\bRETURN\s+''(?:::\w+)?(?:\s*;|\s*(?:$|\bEND\b))", re.IGNORECASE | re.MULTILINE
+    r"\bRETURN\s+'[ ]*'(?:::\w+)?(?:\s*;|\s*(?:$|\bEND\b))", re.IGNORECASE | re.MULTILINE
 )
 SQL_LITERAL_RETURN_RE = re.compile(
     r"\bRETURN\s+(?:NULL|FALSE|TRUE|-?\d+(?:\.\d+)?|''|'\{\}'(?:::\w+)?|'\[\]'(?:::\w+)?)(?:\s*;|\s*(?:$|\bEND\b))",

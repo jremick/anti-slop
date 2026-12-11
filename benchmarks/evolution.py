@@ -204,11 +204,10 @@ def run_mutation_suite(
         copy_root = Path(tmp).resolve() / src_root.name
         _mutate._copy_mutation_workspace(src_root, copy_root)
 
-        effective_cmd = _mutate._rewrite_cmd_for_copy(test_cmd, src_root, copy_root)
-
         # 1. Confirm baseline tests actually pass before injecting mutations.
         try:
-            base_proc = _mutate.run_test_process(effective_cmd, copy_root, env, max(timeout_s * 2, 10.0))
+            with _mutate._mutation_trial(copy_root, src_root, test_cmd) as (trial, cmd):
+                base_proc = _mutate.run_test_process(cmd, trial, env, max(timeout_s * 2, 10.0))
         except subprocess.TimeoutExpired:
             return {
                 "baseline_tests_passed": False,
@@ -241,11 +240,9 @@ def run_mutation_suite(
         ]
         per_file_cap = max(4, (max_mutants + max(len(valid_targets), 1) - 1) // max(len(valid_targets), 1))
         per_file_buckets: List[List[Dict[str, Any]]] = []
-        originals: Dict[str, str] = {}
 
         for rel in valid_targets:
             text = _mutate._within_root(copy_root, rel).read_text(encoding="utf-8")
-            originals[rel] = text
             bucket = generate_python_mutants(rel, text, max_per_file=per_file_cap)
             if bucket:
                 per_file_buckets.append(bucket)
@@ -266,15 +263,10 @@ def run_mutation_suite(
         counts = {"killed": 0, "survived": 0, "timeout": 0, "runtime_error": 0}
         survived_mutants: List[str] = []
         for mutant in mutants:
-            rel = mutant["file"]
-            _mutate._replace_copy_text(copy_root, rel, mutant["mutated_source"])
-            try:
-                status, _ = _mutate.run_mutant_command(effective_cmd, copy_root, env, timeout_s, mutant_file=rel)
-                counts[status] += 1
-                if status == "survived":
-                    survived_mutants.append(mutant["description"])
-            finally:
-                _mutate._replace_copy_text(copy_root, rel, originals[rel])
+            status, _ = _mutate._run_isolated_mutant(mutant, copy_root, src_root, test_cmd, env, timeout_s)
+            counts[status] += 1
+            if status == "survived":
+                survived_mutants.append(mutant["description"])
 
         scored = counts["killed"] + counts["survived"]
         return {

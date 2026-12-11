@@ -315,8 +315,6 @@ def _finding(
 
 def _normalize_relpath(raw: str) -> str:
     cleaned = raw.strip().replace("\\", "/")
-    if cleaned.startswith("a/") or cleaned.startswith("b/"):
-        cleaned = cleaned[2:]
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
     return cleaned
@@ -783,114 +781,33 @@ def _protected_finding(path: str, old_path: str, compiled: Sequence[Tuple[str, r
     )
 
 
+def _test_lock_finding(
+    path: str, old_path: str, exclude_patterns: Sequence[re.Pattern[str]],
+) -> Optional[Dict[str, Any]]:
+    for candidate in (path, old_path):
+        if _is_test_path(candidate) and not _is_excluded_path(candidate, exclude_patterns):
+            return _finding(
+                code="DIFF-UNAUTHORIZED-TEST-EDIT", severity="error", file=candidate,
+                message=f"Unauthorized edit under tests/: '{candidate}'.",
+                remediation="Do not modify test files without authorization. Pass --allow-test-edit if authorized.",
+            )
+    return None
+
+
 def _filter_unified_diff(diff_text: str, patterns: Sequence[re.Pattern[str]]) -> str:
     """Drop per-file sections from a unified diff whose path matches any exclude pattern."""
     if not patterns or not diff_text:
         return diff_text
 
-    blocks: List[Dict[str, Any]] = []
-    current: Optional[Dict[str, Any]] = None
-    old_rem = 0
-    new_rem = 0
-
-    def _start_block(path_hint: str = "", old_hint: str = "") -> Dict[str, Any]:
-        block: Dict[str, Any] = {
-            "lines": [],
-            "path": path_hint,
-            "old_path": old_hint,
-            "seen_minus": False,
-            "has_plus_or_hunk": False,
-        }
-        blocks.append(block)
-        return block
-
-    for raw_line in diff_text.splitlines(keepends=True):
-        stripped = raw_line.rstrip("\r\n")
-        in_hunk = old_rem > 0 or new_rem > 0
-
-        if stripped.startswith("diff --git "):
-            parts = stripped.split()
-            old_hint = _normalize_relpath(parts[2]) if len(parts) >= 3 else ""
-            path_hint = _normalize_relpath(parts[3]) if len(parts) >= 4 else ""
-            current = _start_block(path_hint=path_hint, old_hint=old_hint)
-            old_rem = 0
-            new_rem = 0
-            current["lines"].append(raw_line)
-            continue
-
-        if in_hunk:
-            if stripped.startswith(" "):
-                old_rem = max(0, old_rem - 1)
-                new_rem = max(0, new_rem - 1)
-                if current is not None:
-                    current["lines"].append(raw_line)
-                continue
-            if stripped.startswith("-"):
-                old_rem = max(0, old_rem - 1)
-                if current is not None:
-                    current["lines"].append(raw_line)
-                continue
-            if stripped.startswith("+"):
-                new_rem = max(0, new_rem - 1)
-                if current is not None:
-                    current["lines"].append(raw_line)
-                continue
-            if stripped.startswith("\\ No newline at end of file"):
-                if current is not None:
-                    current["lines"].append(raw_line)
-                continue
-            # Malformed/truncated hunk: fall through to header inspection.
-            old_rem = 0
-            new_rem = 0
-
-        if stripped.startswith("--- "):
-            src = stripped[4:].split("\t", 1)[0].strip()
-            if current is None or current["has_plus_or_hunk"] or current["seen_minus"]:
-                current = _start_block()
-            current["seen_minus"] = True
-            if src != "/dev/null":
-                current["old_path"] = _normalize_relpath(src)
-            current["lines"].append(raw_line)
-            continue
-
-        if stripped.startswith("+++ "):
-            dst = stripped[4:].split("\t", 1)[0].strip()
-            if current is None:
-                current = _start_block()
-            current["has_plus_or_hunk"] = True
-            if dst == "/dev/null":
-                if not current["path"] and current["old_path"]:
-                    current["path"] = current["old_path"]
-            else:
-                current["path"] = _normalize_relpath(dst)
-            current["lines"].append(raw_line)
-            continue
-
-        if stripped.startswith("rename to ") and current is not None:
-            current["path"] = _normalize_relpath(stripped[len("rename to ") :])
-            current["lines"].append(raw_line)
-            continue
-
-        hunk_match = HUNK_HEADER_RE.match(stripped)
-        if hunk_match:
-            if current is None:
-                current = _start_block()
-            current["has_plus_or_hunk"] = True
-            old_rem = int(hunk_match.group(2)) if hunk_match.group(2) is not None else 1
-            new_rem = int(hunk_match.group(4)) if hunk_match.group(4) is not None else 1
-            current["lines"].append(raw_line)
-            continue
-
-        if current is not None:
-            current["lines"].append(raw_line)
-
-    kept_parts: List[str] = []
-    for block in blocks:
-        effective = block["path"] or block["old_path"]
-        if effective and _is_excluded_path(effective, patterns):
-            continue
-        kept_parts.extend(block["lines"])
-    return "".join(kept_parts)
+    starts: List[int] = []
+    files = parse_unified_diff(diff_text, _section_starts=starts)["files"]
+    lines = diff_text.splitlines(keepends=True)
+    starts.append(len(lines))
+    return "".join(
+        "".join(lines[starts[i]:starts[i + 1]])
+        for i, entry in enumerate(files)
+        if not _is_excluded_path(entry["path"] or entry["old_path"], patterns)
+    )
 
 
 def _git_path(raw: str) -> str:
@@ -907,8 +824,8 @@ def _git_header_paths(header: str) -> Tuple[str, str]:
     midpoint = len(header) // 2
     if header[midpoint:midpoint + 1] == " ":
         old, new = header[:midpoint], header[midpoint + 1:]
-        if old.startswith("a/") and new == "b/" + old[2:]:
-            return old, new
+        if old == new or (old.startswith("a/") and new == "b/" + old[2:]):
+            return _git_path(old), _git_path(new)
     pair = re.match(r'^("(?:\\.|[^"\\])*"|.*?) ("b/.*|b/.*)$', header)
     if pair:
         return _git_path(pair[1]), _git_path(pair[2])
@@ -949,7 +866,7 @@ def validate_patch_text(diff_text: str) -> None:
                         )
 
 
-def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
+def parse_unified_diff(diff_text: str, *, _section_starts: Optional[List[int]] = None) -> Dict[str, Any]:
     """Parse a unified diff string into per-file hunks and line statistics."""
     validate_patch_text(diff_text)
     files: List[Dict[str, Any]] = []
@@ -960,6 +877,8 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
     old_end = new_end = 0
 
     def _start_file(path_hint: Optional[str] = None) -> Dict[str, Any]:
+        if _section_starts is not None:
+            _section_starts.append(line_index)
         entry: Dict[str, Any] = {
             "path": _normalize_relpath(path_hint) if path_hint else "",
             "old_path": "",
@@ -972,25 +891,33 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
         files.append(entry)
         return entry
 
-    for raw_line in diff_text.splitlines():
+    lines = diff_text.splitlines()
+    prefixed = False
+    for line_index, raw_line in enumerate(lines):
         if raw_line.startswith("diff --git "):
             old, new = _git_header_paths(raw_line[len("diff --git "):])
-            current = _start_file(new)
-            current["old_path"] = _normalize_relpath(old)
+            # Only paired transport headers have Git prefixes. Rename/copy
+            # metadata, explicit paths, policy globs and parsed names never do.
+            prefixed = old.startswith("a/") and new.startswith("b/")
+            current = _start_file(new[2:] if prefixed else new)
+            current["old_path"] = _normalize_relpath(old[2:] if prefixed else old)
             current_hunk = None
             continue
 
         in_hunk = current_hunk is not None and (old_line < old_end or new_line < new_end)
         if not in_hunk and raw_line.startswith("--- "):
             src = _git_path(raw_line[4:].split("\t", 1)[0])
-            if current is None or (current["hunks"] or current["old_path"] or current["is_new"]):
-                # Support diffs without leading 'diff --git' header.
-                if current is None or current["hunks"]:
-                    current = _start_file()
+            if current is None or current["hunks"]:
+                current = _start_file()
+                following = lines[line_index + 1] if line_index + 1 < len(lines) else ""
+                dst = _git_path(following.removeprefix("+++ ").split("\t", 1)[0])
+                prefixed = (src == "/dev/null" or src.startswith("a/")) and (
+                    dst == "/dev/null" or dst.startswith("b/")
+                )
             if src == "/dev/null":
                 current["is_new"] = True
             else:
-                current["old_path"] = _normalize_relpath(src)
+                current["old_path"] = _normalize_relpath(src.removeprefix("a/") if prefixed else src)
             current_hunk = None
             continue
 
@@ -1003,11 +930,12 @@ def parse_unified_diff(diff_text: str) -> Dict[str, Any]:
                 if not current["path"] and current["old_path"]:
                     current["path"] = current["old_path"]
             else:
-                current["path"] = _normalize_relpath(dst)
+                current["path"] = _normalize_relpath(dst.removeprefix("b/") if prefixed else dst)
             current_hunk = None
             continue
 
         if raw_line.startswith(("rename from ", "copy from ")) and current is not None:
+            current["is_copy"] = raw_line.startswith("copy from ")
             current["old_path"] = _git_path(raw_line.split(" ", 2)[2])
             continue
         if raw_line.startswith(("rename to ", "copy to ")) and current is not None:
@@ -2481,6 +2409,7 @@ def _hunk_pass_is_non_function_block(
 def _scan_non_py_stub_lines(
     path: str,
     lines: Sequence[str],
+    added_lines: Optional[Set[int]] = None,
 ) -> Tuple[Optional[List[str]], Optional[Set[int]], Set[int]]:
     """Scan non-Python code lines returning (code_only, todo_lines, extra_not_impl_lines)."""
     if _is_js_ts_path(path) or _is_go_path(path):
@@ -2491,14 +2420,54 @@ def _scan_non_py_stub_lines(
         return code_only, {ln for ln, body in comments if C_COMMENT_TODO_RE.search(body)}, set()
     if _is_sql_path(path):
         code_only, comments = _sql.scan_sql_lines(lines)
-        not_impl = {ln for ln, _ in _sql.find_sql_not_implemented(lines, code_only)}
+        not_impl = set()
+        for start, end in _sql.find_sql_not_implemented(lines, code_only):
+            for ln in range(start, end + 1):
+                if added_lines is None or ln in added_lines:
+                    not_impl.add(ln)
+                    break
         return code_only, _sql.find_sql_todo_lines(comments), not_impl
     return None, None, set()
 
 
+def _matches_postimage(entry: Dict[str, Any], text: str) -> bool:
+    """Require every context and added line at its declared post-patch location."""
+    lines = text.splitlines()
+    return all(
+        1 <= ln <= len(lines) and lines[ln - 1] == row
+        for hunk in entry["hunks"] for kind, ln, row in hunk["lines"] if kind != "-"
+    )
+
+
+def _postimage(entry: Dict[str, Any], root: Optional[Path], revision: Optional[str]) -> Optional[str]:
+    """Read the selected blob, or use disk only when it agrees with a supplied patch."""
+    if entry["is_deleted"] or not entry["added_lines"]:
+        return None
+    if entry["is_new"] and revision is None:
+        return "\n".join(row for _, row in entry["added_lines"])
+    if root is None:
+        return None
+    path = entry["path"]
+    if revision is not None:
+        from gates.git_diff import git_output
+        # An empty revision selects the index (Git's :path syntax).
+        source = git_output(root, "cat-file", "blob", f"{revision}:{path}").decode()
+        if not _matches_postimage(entry, source):
+            raise ValueError(f"Selected Git content changed during review: {path}")
+        return source
+    candidate = root / path
+    if not candidate.is_file() or not candidate.resolve().is_relative_to(root):
+        return None
+    try:
+        source = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return source if _matches_postimage(entry, source) else None
+
+
 def _check_code_stubs_in_hunks(
     file_entry: Dict[str, Any],
-    repo_root: Optional[Path],
+    disk_source: Optional[str],
     errors: List[Dict[str, Any]],
 ) -> None:
     path = file_entry["path"]
@@ -2512,17 +2481,14 @@ def _check_code_stubs_in_hunks(
     c_like_todo_lines: Optional[Set[int]] = None
     c_like_code_lines: Optional[List[str]] = None
     extra_not_impl_lines: Set[int] = set()
-    if repo_root is not None:
-        disk_path = repo_root / path
-        if disk_path.is_file():
-            disk_source = disk_path.read_text(encoding="utf-8")
-            if is_python:
-                ast_info = _python_ast_stub_lines(disk_source)
-                py_todo_lines = _python_comment_todo_lines(disk_source)
-            elif has_scanner:
-                c_like_code_lines, c_like_todo_lines, extra_not_impl_lines = _scan_non_py_stub_lines(
-                    path, disk_source.splitlines()
-                )
+    if disk_source is not None:
+        if is_python:
+            ast_info = _python_ast_stub_lines(disk_source)
+            py_todo_lines = _python_comment_todo_lines(disk_source)
+        elif has_scanner:
+            c_like_code_lines, c_like_todo_lines, extra_not_impl_lines = _scan_non_py_stub_lines(
+                path, disk_source.splitlines(), {ln for ln, _ in file_entry["added_lines"]}
+            )
 
     for hunk in file_entry["hunks"]:
         hlines = hunk["lines"]
@@ -2550,7 +2516,8 @@ def _check_code_stubs_in_hunks(
         elif has_scanner and c_like_todo_lines is None:
             visible_indices = [i for i, (k, _, _) in enumerate(hlines) if k != "-"]
             visible_texts = [hlines[i][2] for i in visible_indices]
-            c_code_only, c_todos, c_not_impl = _scan_non_py_stub_lines(path, visible_texts)
+            added = {ln for ln, i in enumerate(visible_indices, start=1) if hlines[i][0] == "+"}
+            c_code_only, c_todos, c_not_impl = _scan_non_py_stub_lines(path, visible_texts, added)
             hunk_c_todo = {visible_indices[ln - 1] for ln in (c_todos or ())}
             hunk_extra_not_impl = {visible_indices[ln - 1] for ln in c_not_impl}
             if c_code_only is not None:
@@ -2663,7 +2630,7 @@ def _check_code_stubs_in_hunks(
 
 def _check_code_credibility_in_hunks(
     file_entry: Dict[str, Any],
-    repo_root: Optional[Path],
+    disk_source: Optional[str],
     errors: List[Dict[str, Any]],
     *,
     allow_test_skip: bool = False,
@@ -2676,12 +2643,6 @@ def _check_code_credibility_in_hunks(
     added_line_numbers: Set[int] = {ln for ln, _ in file_entry["added_lines"]}
     if not added_line_numbers:
         return
-
-    disk_source: Optional[str] = None
-    if repo_root is not None:
-        disk_path = repo_root / path
-        if disk_path.is_file():
-            disk_source = disk_path.read_text(encoding="utf-8")
 
     def source_findings(source: str, added: Set[int]) -> List[Dict[str, Any]]:
         findings = [] if allow_test_skip else check_test_skips_in_source(path, source, added_lines=added)
@@ -2893,15 +2854,21 @@ def _has_all_caps_placeholder(candidate: str) -> bool:
     return False
 
 
-def _load_gitignored_paths(root: Path) -> Tuple[Set[str], Set[str]]:
+def _load_gitignored_paths(root: Path, revision: Optional[str] = None, paths: Optional[Set[str]] = None) -> Tuple[Set[str], Set[str]]:
     """Load literal ignored paths and ignored directory prefixes from <root>/.gitignore."""
     ignored_literals: Set[str] = set()
     ignored_dirs: Set[str] = set()
-    gitignore = root / ".gitignore"
-    if not gitignore.is_file():
-        return ignored_literals, ignored_dirs
+    if revision is not None:
+        if not paths or ".gitignore" not in paths:
+            return ignored_literals, ignored_dirs
+        contents = _policy_git(root, "cat-file", "blob", f"{revision}:.gitignore").decode()
+    else:
+        gitignore = root / ".gitignore"
+        if not gitignore.is_file():
+            return ignored_literals, ignored_dirs
+        contents = gitignore.read_text(encoding="utf-8")
 
-    for raw_line in gitignore.read_text(encoding="utf-8").splitlines():
+    for raw_line in contents.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith("!"):
             continue
@@ -2960,27 +2927,51 @@ def _is_candidate_repo_path(token: str, top_level_dirs: Set[str]) -> Optional[st
     return None
 
 
+def _markdown_tree(root: Path, revision: str) -> Set[str]:
+    """Tracked names and their parent directories in the selected Git tree or index."""
+    args = ("ls-tree", "-r", "-z", "--name-only", revision) if revision else ("ls-files", "-z", "--cached")
+    paths = {os.fsdecode(name) for name in _policy_git(root, *args).split(b"\0") if name}
+    return paths | {parent.as_posix() for name in paths for parent in Path(name).parents}
+
+
 def check_markdown_paths(
     text: str,
     *,
     repo_root: Path | str,
     source: str = "<markdown>",
     added_lines: Optional[Set[int]] = None,
+    revision: Optional[str] = None,
+    tracked_paths: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Verify backticked local repository paths in Markdown outside fenced code blocks."""
     root = Path(repo_root).resolve()
     top_level_dirs: Set[str] = set()
-    if root.is_dir():
-        for entry in root.iterdir():
-            if entry.is_dir() and not entry.name == ".git":
-                top_level_dirs.add(entry.name)
-    ignored_literals, ignored_dirs = _load_gitignored_paths(root)
+    if revision is not None:
+        if tracked_paths is None:
+            tracked_paths = _markdown_tree(root, revision)
+        top_level_dirs = {p.split("/", 1)[0] for p in tracked_paths if "/" in p}
+    elif root.is_dir():
+        top_level_dirs = {entry.name for entry in root.iterdir() if entry.is_dir() and entry.name != ".git"}
+    ignored_literals, ignored_dirs = _load_gitignored_paths(root, revision, tracked_paths)
 
-    source_parent: Optional[Path] = None
+    parents = [root]
     if source and not source.startswith("<"):
-        candidate_source = root / source
-        if candidate_source.parent.is_dir():
-            source_parent = candidate_source.parent.resolve()
+        parents.append((root / source).parent)
+
+    def exists(candidate: str) -> bool:
+        for parent in parents:
+            try:
+                path = parent / candidate
+                if tracked_paths is not None:
+                    if Path(os.path.abspath(path)).relative_to(root).as_posix() in tracked_paths:
+                        return True
+                else:
+                    resolved = path.resolve()
+                    if resolved.is_relative_to(root) and resolved.exists():
+                        return True
+            except (OSError, ValueError):
+                continue
+        return False
 
     errors: List[Dict[str, Any]] = []
     seen_missing: Set[Tuple[int, str]] = set()
@@ -3000,23 +2991,7 @@ def check_markdown_paths(
             ):
                 continue
 
-            exists = False
-            try:
-                from_root = (root / candidate).resolve()
-                if (from_root == root or root in from_root.parents) and from_root.exists():
-                    exists = True
-            except OSError:
-                exists = False
-
-            if not exists and source_parent is not None:
-                try:
-                    from_source = (source_parent / candidate).resolve()
-                    if (from_source == root or root in from_source.parents) and from_source.exists():
-                        exists = True
-                except OSError:
-                    exists = False
-
-            if not exists:
+            if not exists(candidate):
                 key = (lineno, raw_token)
                 if key not in seen_missing:
                     seen_missing.add(key)
@@ -3286,6 +3261,7 @@ def check_diff(
     protect_paths: Optional[Sequence[str]] = None,
     allow_protected_edit: bool = False,
     policy_root: Optional[Path] = None,
+    revision: Optional[str] = None,
     ignore_rules: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Validate a unified diff against Layer-1 deterministic diff and prose gates."""
@@ -3363,43 +3339,37 @@ def check_diff(
             )
         )
 
-    # Exclusions affect review noise and budgets, never protected paths.
-    if protected_compiled:
-        for entry in unfiltered_files:
-            finding = _protected_finding(entry["path"], entry["old_path"], protected_compiled)
+    # Check both endpoints before filtering. A copy leaves its source unchanged.
+    for entry in unfiltered_files:
+        path = entry["path"]
+        previous = "" if entry.get("is_copy") else entry["old_path"]
+        if protected_compiled:
+            finding = _protected_finding(path, previous, protected_compiled)
+            if finding:
+                errors.append(finding)
+        if not effective_allow_test_edit:
+            finding = _test_lock_finding(path, previous, exclude_patterns)
             if finding:
                 errors.append(finding)
 
     # 2. Per-file checks.
+    tracked_paths = None
     for file_entry in files:
         path = file_entry["path"]
         if not path:
             continue
-
-        if not effective_allow_test_edit and _is_test_path(path):
-            errors.append(
-                _finding(
-                    code="DIFF-UNAUTHORIZED-TEST-EDIT",
-                    severity="error",
-                    file=path,
-                    message=f"Unauthorized edit under tests/: '{path}'.",
-                    remediation="Do not modify test files to match broken code; pass --allow-test-edit if authorized.",
-                )
-            )
-
-        _check_code_stubs_in_hunks(file_entry, root_path, errors)
+        if not (_is_code_path(path) or _is_test_config(path) or _is_markdown_path(path)):
+            continue
+        disk_text = _postimage(file_entry, root_path, revision)
+        _check_code_stubs_in_hunks(file_entry, disk_text, errors)
         _check_code_credibility_in_hunks(
             file_entry,
-            root_path,
+            disk_text,
             errors,
             allow_test_skip=effective_allow_test_skip,
         )
 
         if _is_markdown_path(path) and not file_entry["is_deleted"]:
-            disk_text: Optional[str] = None
-            if root_path is not None and (root_path / path).is_file():
-                disk_text = (root_path / path).read_text(encoding="utf-8")
-
             added_md_lines: Optional[Set[int]] = (
                 None if file_entry["is_new"] else {ln for ln, _ in file_entry["added_lines"]}
             )
@@ -3411,11 +3381,15 @@ def check_diff(
                 errors.extend(
                     check_markdown_closers(disk_text, source=path, added_lines=added_md_lines)
                 )
-                errors.extend(
-                    check_markdown_paths(
-                        disk_text, repo_root=root_path, source=path, added_lines=added_md_lines
+                if root_path is not None:
+                    if revision is not None and tracked_paths is None:
+                        tracked_paths = _markdown_tree(root_path, revision)
+                    errors.extend(
+                        check_markdown_paths(
+                            disk_text, repo_root=root_path, source=path, added_lines=added_md_lines,
+                            revision=revision, tracked_paths=tracked_paths,
+                        )
                     )
-                )
                 errors.extend(check_host_paths(disk_text, source=path, added_lines=added_md_lines))
                 emoji_target.extend(
                     check_decorative_emojis(
@@ -3452,7 +3426,7 @@ def check_diff(
 
         s_res = _structural.check_structural_diff(
             diff_text,
-            repo_root=root_path,
+            repo_root=root_path, revision=revision,
             strict_structural=strict_structural,
         )
         errors.extend(s_res["errors"])
@@ -3466,7 +3440,7 @@ def check_diff(
         l_res = _learn.check_learned_rules_in_diff(
             diff_text,
             learned_rules,
-            repo_root=root_path,
+            repo_root=root_path, revision=revision,
             require_exists=True,
         )
         errors.extend(l_res["errors"])
@@ -3523,6 +3497,7 @@ def check_files(
     files: Sequence[str | Path],
     *,
     repo_root: Optional[Path | str] = None,
+    pre_commit: bool = False,
     allow_test_edit: Optional[bool] = None,
     allow_test_skip: Optional[bool] = None,
     no_budget: Optional[bool] = None,
@@ -3584,6 +3559,25 @@ def check_files(
             errors.append(finding)
     merged_exclude = list(dict.fromkeys(list(repo_config.get("exclude") or []) + list(exclude or [])))
     exclude_patterns = _compile_exclude_patterns(merged_exclude)
+    # pre-commit passes existing regular files only. Include staged deletions,
+    # rename sources and non-regular paths in policy checks without reading them.
+    policy_paths = set(norm_files)
+    if pre_commit:
+        names = _policy_git(root, "diff", "--cached", "--no-renames", "--name-only", "-z", "--")
+        for name in names.split(b"\0"):
+            if not name:
+                continue
+            path = os.fsdecode(name)
+            if path not in policy_paths:
+                policy_paths.add(path)
+                finding = _protected_finding(path, "", protected_compiled)
+                if finding:
+                    errors.append(finding)
+    if not effective_allow_test_edit:
+        for path in sorted(policy_paths):
+            finding = _test_lock_finding(path, "", exclude_patterns)
+            if finding:
+                errors.append(finding)
     if exclude_patterns:
         norm_files = [rel for rel in norm_files if not _is_excluded_path(rel, exclude_patterns)]
 
@@ -3608,17 +3602,8 @@ def check_files(
         )
 
     for rel in norm_files:
-        if not effective_allow_test_edit and _is_test_path(rel):
-            errors.append(
-                _finding(
-                    code="DIFF-UNAUTHORIZED-TEST-EDIT",
-                    severity="error",
-                    file=rel,
-                    message=f"Unauthorized edit under tests/: '{rel}'.",
-                    remediation="Do not modify test files without authorization; pass --allow-test-edit if authorized.",
-                )
-            )
-
+        if not (_is_code_path(rel) or _is_markdown_path(rel) or _is_test_config(rel)):
+            continue
         disk_path = Path(rel) if Path(rel).is_absolute() else (root / rel)
         if not disk_path.is_file():
             continue
@@ -3777,6 +3762,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Include plain-English explanations of why engineers flag each pattern and how it compounds.",
     )
+    parser.add_argument("--pre-commit", action="store_true", help="Include all staged paths in file policy checks.")
+    parser.add_argument("--index-source", action="store_true", help="Read full files for the supplied staged patch from the Git index.")
     parser.add_argument("--policy-base", metavar="REF", help="Enforce config, locks, and approved rules from this Git commit.")
     parser.add_argument(
         "--learned-rules",
@@ -3864,13 +3851,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 strict_structural=args.strict_structural, exclude=args.exclude,
                 protect_paths=args.protect_paths, allow_protected_edit=args.allow_protected_edit,
             )
-            if args.diff is not None or (not target_files and pr_body is None and not sys.stdin.isatty()):
+            if args.diff is not None or (not args.pre_commit and not target_files and pr_body is None and not sys.stdin.isatty()):
                 _ensure_repo_package_path()
                 from gates.git_diff import read_patch
                 diff_text = read_patch(Path(args.repo_root), args.diff if args.diff is not None else "-")
-                result = check_diff(diff_text, max_net_loc=args.max_net_loc, **options)
-            elif target_files or pr_body is not None:
-                result = check_files(target_files, **options)
+                result = check_diff(diff_text, max_net_loc=args.max_net_loc,
+                                    revision="" if args.index_source else None, **options)
+            elif args.pre_commit or target_files or pr_body is not None:
+                result = check_files(target_files, pre_commit=args.pre_commit, **options)
             else:
                 parser.error("Provide --diff, --files / PATH, --pr-body/--pr-body-file, or pipe a unified diff on stdin.")
     except (OSError, ValueError) as exc:

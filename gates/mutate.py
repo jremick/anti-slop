@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -33,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 _PKG_PARENT = str(Path(__file__).resolve().parents[1])
 if _PKG_PARENT not in sys.path:
@@ -879,7 +880,7 @@ def generate_scoped_mutants(
 
 
 def _within_root(root: Path, relative: str) -> Path:
-    """Check both the supplied path and its current destination, including during restoration."""
+    """Check both the supplied path and its current destination, including after each trial."""
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"Mutation requires a relative path within the repository: {relative}")
@@ -951,19 +952,34 @@ def _interleave_buckets(
     return selected
 
 
-def targets_from_diff(diff_text: str) -> Dict[str, Optional[Set[int]]]:
+def _validate_mutation_target(entry: Dict[str, Any], root: Path, revision: Optional[str]) -> None:
+    """Mutation needs the actual target on disk, even when a patch alone is reviewable."""
+    rel = entry["path"]
+    path = _within_root(root, rel)
+    if path.is_file():
+        source = path.read_text(encoding="utf-8")
+        if revision is None:
+            if _dc._matches_postimage(entry, source):
+                return
+        else:
+            selected = _dc._postimage(entry, root, revision)
+            if selected is not None and source.splitlines() == selected.splitlines():
+                return
+    raise ValueError(f"Mutation target {rel} does not match the selected change. Check out the patch first.")
+
+
+def targets_from_diff(
+    diff_text: str, *, repo_root: Optional[Path] = None, revision: Optional[str] = None,
+) -> Dict[str, Optional[Set[int]]]:
     """Extract {rel_path: set_of_added_lines} for non-test Python and JS/TS files in a unified diff."""
-    parsed = _dc.parse_unified_diff(diff_text)
-    targets: Dict[str, Optional[Set[int]]] = {}
-    for entry in parsed["files"]:
+    targets: Dict[str, Set[int]] = {}
+    for entry in _dc.parse_unified_diff(diff_text)["files"]:
         rel = entry["path"]
-        if not rel or entry["is_deleted"]:
+        if entry["is_deleted"] or not entry["added_lines"] or not is_mutable_path(rel):
             continue
-        if not is_mutable_path(rel):
-            continue
-        added = {ln for ln, _ in entry["added_lines"]}
-        if added and not (rel in targets and targets[rel] is None):
-            targets.setdefault(rel, set()).update(added)
+        if repo_root is not None:
+            _validate_mutation_target(entry, repo_root, revision)
+        targets.setdefault(rel, set()).update(ln for ln, _ in entry["added_lines"])
     return targets
 
 
@@ -1215,11 +1231,36 @@ def _replace_copy_text(root: Path, relative: str, source: str) -> None:
         staged.unlink(missing_ok=True)
 
 
+@contextmanager
+def _mutation_trial(snapshot: Path, src_root: Path, command: Sequence[str]) -> Iterator[Tuple[Path, List[str]]]:
+    """Only copy the pristine, already filtered snapshot. Its symlinks are relative and internal."""
+    with tempfile.TemporaryDirectory(prefix="antislop_trial_") as tmp:
+        root = Path(tmp).resolve() / snapshot.name
+        shutil.copytree(snapshot, root, symlinks=True)
+        yield root, _rewrite_cmd_for_copy(command, src_root, root)
+
+
+def _run_isolated_mutant(
+    mutant: Dict[str, Any], snapshot: Path, src_root: Path, command: Sequence[str],
+    env: Dict[str, str], timeout_s: float,
+) -> Tuple[str, str]:
+    rel = mutant["file"]
+    with _mutation_trial(snapshot, src_root, command) as (root, cmd):
+        _replace_copy_text(root, rel, mutant["mutated_source"])
+        status, detail = check_mutant_syntax(_within_root(root, rel), env=env, timeout_s=timeout_s)
+        if status is not None:
+            return status, detail
+        result = run_mutant_command(cmd, root, env, timeout_s, mutant_file=rel)
+        # Still reject a test that redirected the target outside the workspace.
+        _within_root(root, rel)
+        return result
+
+
 def _evaluate_mutants(
     selected_mutants: Sequence[Dict[str, Any]],
-    originals: Dict[str, str],
-    copy_root: Path,
-    effective_cmd: Sequence[str],
+    snapshot: Path,
+    src_root: Path,
+    command: Sequence[str],
     env: Dict[str, str],
     timeout_s: float,
 ) -> Dict[str, List[Dict[str, Any]]]:
@@ -1227,18 +1268,11 @@ def _evaluate_mutants(
         "survived": [], "killed": [], "timeout": [], "runtime_error": [], "invalid": [],
     }
     for mutant in selected_mutants:
-        rel = mutant["file"]
-        _replace_copy_text(copy_root, rel, mutant["mutated_source"])
-        try:
-            status, detail = check_mutant_syntax(_within_root(copy_root, rel), env=env, timeout_s=timeout_s)
-            if status is None:
-                status, detail = run_mutant_command(effective_cmd, copy_root, env, timeout_s, mutant_file=rel)
-            record = _public_mutant_record(mutant)
-            if status in {"invalid", "runtime_error", "timeout"}:
-                record["detail"] = detail
-            outcomes[status].append(record)
-        finally:
-            _replace_copy_text(copy_root, rel, originals[rel])
+        status, detail = _run_isolated_mutant(mutant, snapshot, src_root, command, env, timeout_s)
+        record = _public_mutant_record(mutant)
+        if status in {"invalid", "runtime_error", "timeout"}:
+            record["detail"] = detail
+        outcomes[status].append(record)
     return outcomes
 
 
@@ -1277,7 +1311,6 @@ def run_diff_mutation(
     with tempfile.TemporaryDirectory(prefix="antislop_mutate_") as tmp:
         copy_root = Path(tmp).resolve() / src_root.name
         _copy_mutation_workspace(src_root, copy_root)
-        effective_cmd = _rewrite_cmd_for_copy(cmd_list, src_root, copy_root)
 
         valid_targets = [
             (_dc._normalize_relpath(rel), targets[rel])
@@ -1285,12 +1318,10 @@ def run_diff_mutation(
             if is_mutable_path(_dc._normalize_relpath(rel))
             and _within_root(copy_root, _dc._normalize_relpath(rel)).is_file()
         ]
-        originals: Dict[str, str] = {}
         changed_lines_map: Dict[str, Optional[List[int]]] = {}
         buckets: List[List[Dict[str, Any]]] = []
         for rel, line_set in valid_targets:
             text = _within_root(copy_root, rel).read_text(encoding="utf-8")
-            originals[rel] = text
             changed_lines_map[rel] = sorted(line_set) if line_set is not None else None
             bucket = generate_scoped_mutants(rel, text, target_lines=line_set, max_per_file=max_mutants)
             if bucket:
@@ -1299,9 +1330,8 @@ def run_diff_mutation(
         selected = _interleave_buckets(buckets, max_mutants)
         baseline = {"passed": None, "returncode": None, "duration_s": 0.0, "error": None}
         if selected:
-            base_ok, base_dur, base_rc, base_err, base_tail = _run_baseline_check(
-                effective_cmd, copy_root, env, timeout_s
-            )
+            with _mutation_trial(copy_root, src_root, cmd_list) as (trial, cmd):
+                base_ok, base_dur, base_rc, base_err, base_tail = _run_baseline_check(cmd, trial, env, timeout_s)
             if not base_ok:
                 return _baseline_failure_report(
                     mode=mode, cmd_list=cmd_list, min_kill_rate=min_kill_rate,
@@ -1309,7 +1339,7 @@ def run_diff_mutation(
                 )
             baseline.update(passed=True, returncode=0, duration_s=round(base_dur, 3))
         outcomes = _evaluate_mutants(
-            selected, originals, copy_root, effective_cmd, env, timeout_s
+            selected, copy_root, src_root, cmd_list, env, timeout_s
         )
 
         tested = len(selected)
@@ -1477,24 +1507,25 @@ def _resolve_targets_from_files(
     return targets
 
 
-def _resolve_diff_text(args: argparse.Namespace, root: Path) -> str:
+def _resolve_diff_targets(args: argparse.Namespace, root: Path) -> Dict[str, Optional[Set[int]]]:
     if args.diff is not None:
-        return sys.stdin.read() if args.diff == "-" else Path(args.diff).read_text(encoding="utf-8")
+        from gates.git_diff import read_patch
+        return targets_from_diff(read_patch(root, args.diff), repo_root=root)
     if args.base is not None:
         rc, diff_text, git_err = _review._collect_git_diff(root, base_ref=args.base)
         if rc != 0:
             raise ValueError(f"Unable to read git diff in {root}: {git_err.strip()}")
-        return diff_text
+        return targets_from_diff(diff_text, repo_root=root, revision="HEAD")
     piped = "" if sys.stdin.isatty() else sys.stdin.read()
     if piped.strip():
-        return piped
+        return targets_from_diff(piped, repo_root=root)
     rc, diff_text, git_err = _review._collect_git_diff(root, include_untracked=not args.no_untracked)
     if rc != 0:
         raise ValueError(
             f"Unable to read git diff in {root}: {git_err.strip()} "
             "(pass --files or --diff outside a git repository)."
         )
-    return diff_text
+    return targets_from_diff(diff_text, repo_root=root)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1537,7 +1568,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             targets = _resolve_targets_from_files(raw_files, raw_root=raw_root, root=root, toplevel=toplevel)
         else:
             mode = "diff"
-            targets = targets_from_diff(_resolve_diff_text(args, root))
+            targets = _resolve_diff_targets(args, root)
         report = run_diff_mutation(
             root, targets, test_cmd=cmd_tokens, max_mutants=args.max_mutants,
             timeout_s=args.timeout, min_kill_rate=args.min_kill_rate, mode=mode,

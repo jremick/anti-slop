@@ -443,6 +443,50 @@ class DiffCheckTests(unittest.TestCase):
         (self.root / "src" / "app.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
         (self.root / "docs" / "guide.md").write_text("# Guide\n\nSee `src/app.py`.\n", encoding="utf-8")
 
+    def test_csharp_null_rationale_and_split_catch_headers(self) -> None:
+        path = "src/App.cs"
+        for value, issue in (("null", True), ("default", True), ('"Wire format"', False), ("Reasons.Wire", False)):
+            source = f'[SuppressMessage("Usage", "CA1234", Justification = {value})]\nclass C {{}}\n'
+            (self.root / path).write_text(source, encoding="utf-8")
+            report = diff_check.check_files([path], repo_root=self.root)
+            self.assertEqual("DIFF-SUPPRESSION" in _codes(report["errors"]), issue, value)
+
+        for exc, tail, issue in (
+            ("System.Exception ex", "{ }", True), ("IOException ex", "{ }", False),
+            ("Exception ex", "when (ShouldHandle(ex)) { }", False), ("Exception ex", "{ throw; }", False),
+        ):
+            patch = ("--- a/src/App.cs\n+++ b/src/App.cs\n@@ -1,4 +1,4 @@\n try { Work(); }\n catch (\n"
+                     f"-  TimeoutException ex\n+  {exc}\n ) {tail}\n")
+            report = diff_check.check_diff(patch, no_budget=True)
+            self.assertEqual("DIFF-SILENT-CATCH" in _codes(report["errors"]), issue, exc)
+
+    def test_sql_placeholder_continuation_matches_only_the_edited_statement(self) -> None:
+        code = "DIFF-STUB-NOT-IMPLEMENTED"
+        header = "--- a/src/job.sql\n+++ b/src/job.sql\n"
+        for opening in ("RAISE EXCEPTION", "RAISE\n  EXCEPTION", "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="):
+            lines = opening.splitlines()
+            context = "".join(f" {line}\n" for line in lines)
+            number = len(lines) + 1
+            for message, expected in (("Not implemented", [number]), ("bad request", [])):
+                new = f"  '{message}';"
+                patch = header + f"@@ -1,{number} +1,{number} @@\n{context}-  'old';\n+{new}\n"
+                (self.root / "src/job.sql").write_text(f"{opening}\n{new}\n", encoding="utf-8")
+                for root in (None, self.root):
+                    report = diff_check.check_diff(patch, repo_root=root, no_budget=True)
+                    self.assertEqual([e["line"] for e in report["errors"] if e["code"] == code], expected, patch)
+                whole = diff_check.check_files(["src/job.sql"], repo_root=self.root)
+                self.assertEqual(code in _codes(whole["errors"]), bool(expected), opening)
+        for line, expected in (
+            ("RAISE EXCEPTION 'bad'; RAISE EXCEPTION 'Not implemented';", True),
+            ("RAISE EXCEPTION 'bad; Not implemented';", True),
+            ("RAISE EXCEPTION 'bad'; SELECT 'Not implemented';", False),
+            ("SELECT 'RAISE EXCEPTION Not implemented';", False),
+        ):
+            patch = header + f"@@ -1 +1 @@\n-SELECT 1;\n+{line}\n"
+            self.assertEqual(code in _codes(diff_check.check_diff(patch)["errors"]), expected, line)
+        change = "@@ -1,3 +1,3 @@\n RAISE EXCEPTION\n   'Not implemented';\n-SELECT 1;\n+SELECT 2;\n"
+        self.assertNotIn(code, _codes(diff_check.check_diff(header + change)["errors"]))
+
     def test_stub_additions_flagged_in_diff_while_deleted_and_abstract_pass_allowed(self) -> None:
         bad_diff = (
             "diff --git a/src/worker.py b/src/worker.py\n"

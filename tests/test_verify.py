@@ -160,6 +160,68 @@ class VerifyLiveIntegrationTests(unittest.TestCase):
             check=False,
         )
 
+    def test_rejects_misspelled_or_misplaced_assertions_before_execution(self) -> None:
+        recipe = self.root / "recipe.json"
+        first = {"id": "start", "kind": "cli", "command": [sys.executable, "-c", "open('ran', 'w').close()"]}
+        for key, value in (
+            ("expect_json_rule", [{"path": "metric", "min": 2}]),
+            ("expect_stdout_contains", ["ok"]),
+            ("has_expect_json", False),
+        ):
+            with self.subTest(key=key):
+                bad = {"kind": "file", "id": "report", "path": "artifact.txt", key: value}
+                recipe.write_text(json.dumps({"checks": [first, bad]}))
+                proc = self._run_verify("--recipe", str(recipe), "--json")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                message = json.loads(proc.stdout)["error"]
+                self.assertIn("report", message)
+                self.assertIn(key, message)
+                self.assertFalse((self.root / "ran").exists())
+                self.assertFalse((self.root / verify.DEFAULT_CHECKSUM_REL).exists())
+
+    def test_json_null_is_an_expectation_and_nonfinite_numbers_never_pass(self) -> None:
+        for value, expected in (("42", 1), ("null", 0)):
+            with self.subTest(value=value):
+                result = self._run_verify("--cmd", f"echo {value}", "--expect-json", "null", "--json")
+                self.assertEqual(result.returncode, expected, result.stdout)
+        check = {"kind": "file", "id": "metric", "path": "data.json",
+                 "expect_json_rules": [{"path": "metric", "min": 2, "max": 5}]}
+        recipe = self.root / "recipe.json"
+        recipe.write_text(json.dumps({"checks": [check]}))
+        for value, expected in (("3", 0), ("1", 1), ("NaN", 1), ("Infinity", 1), ("1e999", 1)):
+            with self.subTest(value=value):
+                (self.root / "data.json").write_text('{"metric":' + value + '}')
+                result = self._run_verify("--recipe", str(recipe), "--json")
+                self.assertEqual(result.returncode, expected, result.stdout)
+                self.assertEqual(json.loads(result.stdout)["ok"], expected == 0)
+        check["expect_json_rules"][0]["min"] = float("nan")
+        recipe.write_text(json.dumps({"checks": [check]}))
+        self.assertEqual(self._run_verify("--recipe", str(recipe), "--json").returncode, 2)
+
+    def test_ad_hoc_assertions_require_their_check_kind(self) -> None:
+        for args in (("--cmd", "echo ok", "--expect-status", "200"),
+                     ("--cmd", "echo ok", "--expect-contains", "missing"),
+                     ("--file", "artifact.txt", "--expect-stdout", "ok"),
+                     ("--file", "artifact.txt", "--expect-exit", "0"),
+                     ("--file", "artifact.txt", "--expect-json", "null")):
+            with self.subTest(args=args):
+                result = self._run_verify(*args, "--json")
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(args[2], json.loads(result.stdout)["error"])
+
+    def test_recipe_schema_rejects_unused_fields(self) -> None:
+        valid = {"kind": "file", "id": "file", "path": "artifact.txt"}
+        for recipe in (
+            {"checks": [valid], "service": []},
+            {"services": [{"name": "app", "command": "app", "ready_urll": "http://localhost"}], "checks": [valid]},
+            {"services": [{"name": "app", "command": "app", "ready_status": 200}], "checks": [valid]},
+            {"checks": [{"kind": "http", "id": "http", "url": "http://localhost", "expect_exit": 1}]},
+            {"checks": [{"kind": "cli", "id": "cli", "command": "echo", "expect_status": 500}]},
+            {"checks": [{**valid, "must_exist": False, "contains": ["ok"]}]},
+        ):
+            with self.subTest(recipe=recipe), self.assertRaises(verify.VerifyConfigError):
+                verify.validate_recipe(recipe)
+
     def test_recipe_mode_live_http_cli_file_and_clean_pgid_teardown(self) -> None:
         port = _pick_free_port()
         pid_file = self.root / "server_pid.json"

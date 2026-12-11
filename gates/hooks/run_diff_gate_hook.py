@@ -764,6 +764,7 @@ def _run_diff_gate_detailed(
 ) -> Tuple[int, str, Dict[str, Any]]:
     """Run gates/diff_check.py on git diff, returning (exit_code, message, telemetry_meta)."""
     toplevel = _resolve_git_toplevel(repo_root)
+    use_index = staged_only and diff_text is None
     if diff_text is None:
         if toplevel is None:
             return 0, "", {"ran": False, "repo_root": repo_root, "codes": [], "file_exts": []}
@@ -798,6 +799,8 @@ def _run_diff_gate_detailed(
         str(repo_root),
         "--json",
     ]
+    if use_index:
+        cmd.append("--index-source")
     if allow_test_edit is True:
         cmd.append("--allow-test-edit")
     elif allow_test_edit is False:

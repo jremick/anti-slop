@@ -162,6 +162,47 @@ class MutateIntegrationCliTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_each_mutation_starts_without_other_test_runs_outputs(self):
+        (self.root / "counter.py").write_text("def total(n):\n    return n + 2\n")
+        test = self.root / "test_log.py"
+        test.write_text(
+            "from pathlib import Path\nimport unittest\n"
+            "class Log(unittest.TestCase):\n"
+            "    def test_event(self):\n"
+            "        with Path('events.log').open('a') as f:\n"
+            "            f.write('one\\n')\n"
+            "        self.assertEqual(Path('events.log').read_text(), 'one\\n')\n"
+            "unittest.main()\n"
+        )
+        report = mutate.run_diff_mutation(self.root, {"counter.py": {2}}, test_cmd=[sys.executable, str(test)])
+        self.assertTrue(report["baseline"]["passed"])
+        self.assertGreater(report["summary"]["mutants_tested"], 1)
+        self.assertEqual(report["summary"]["survived"], report["summary"]["mutants_tested"])
+        self.assertEqual(report["summary"]["kill_rate"], 0)
+        self.assertFalse((self.root / "events.log").exists())
+
+    def test_real_prefix_directories_are_not_git_transport_prefixes(self):
+        _init_git_repo(self.root)
+        for rel in ("counter.py", "a/counter.py", "b/other.py"):
+            path = self.root / rel
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("def total(n):\n    return n * 3\n")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=self.root, check=True)
+        changed = ["a/counter.py", "b/other.py"]
+        for rel in changed:
+            (self.root / rel).write_text("def total(n):\n    return n + 2\n")
+        for args in ([], ["--files", *changed]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(MUTATE_SCRIPT), "--json", "--max-mutants", "2",
+                     "--test-cmd", f"{sys.executable} -c 'from counter import total; assert total(3) == 9'", *args],
+                    cwd=self.root, capture_output=True, text=True, input="",
+                )
+                report = json.loads(result.stdout)
+                self.assertEqual(report["scope"]["files_targeted"], changed)
+                self.assertEqual(report["summary"]["survived"], 2)
+
     def _write_sample_repo(self, *, strong_tests: bool = True, failing_baseline: bool = False) -> None:
         (self.root / "pkg").mkdir(exist_ok=True)
         (self.root / "tests").mkdir(exist_ok=True)
@@ -265,6 +306,23 @@ class MutateIntegrationCliTests(unittest.TestCase):
         # Diff-scoping: EVERY mutant must be on newly added lines (>= 6), NEVER on legacy_untested (lines 1..4).
         all_muts = data["killed_mutants"] + data["survived_mutants"]
         self.assertTrue(all(m["line"] >= 6 for m in all_muts), msg=all_muts)
+
+    def test_mutation_refuses_stale_patch_and_branch_targets(self) -> None:
+        self._write_sample_repo()
+        patch = subprocess.check_output(["git", "diff", "HEAD"], cwd=self.root, text=True)
+        subprocess.run(["git", "commit", "-qam", "implement compute_total"], cwd=self.root, check=True)
+        (self.root / "pkg/calc.py").write_text("# shifted\n" * 6 + "def f(n): return n + 1\n")
+        for args in (["--base", "HEAD^"], ["--diff", "-"]):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(MUTATE_SCRIPT), "--repo-root", str(self.root), *args, "--json"],
+                input=patch, capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            data = json.loads(proc.stdout)
+            self.assertIn("error", data)
+            self.assertIn("does not match", data["error"])
+            self.assertIn("pkg/calc.py", data["error"])
+            self.assertNotIn("baseline", data)
 
     def test_forced_git_color_preserves_branch_mutation_scope(self) -> None:
         self._write_sample_repo()

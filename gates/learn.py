@@ -1014,6 +1014,7 @@ def check_learned_rules_in_diff(
     store_path: Path | str,
     *,
     repo_root: Optional[Path | str] = None,
+    revision: Optional[str] = None,
     require_exists: bool = False,
 ) -> Dict[str, Any]:
     """Enforce all approved deterministic learned rules on added lines of a unified diff."""
@@ -1033,14 +1034,7 @@ def check_learned_rules_in_diff(
         if not added_lines:
             continue
 
-        disk_text: Optional[str] = None
-        if root is not None and (root / path).is_file():
-            try:
-                disk_text = (root / path).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-        elif fentry["is_new"]:
-            disk_text = "\n".join(txt for _, txt in fentry["added_lines"])
+        disk_text = _dc._postimage(fentry, root, revision)
 
         for item in active:
             rule = item["entry"]

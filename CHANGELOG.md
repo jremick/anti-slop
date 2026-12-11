@@ -2,6 +2,14 @@
 
 `VERSION` tracks the repository, runtime gates, packaging, and benchmark-suite release (currently `1.0.0-rc.3`). `standard/core.md` keeps its own pinned standard version (`0.2.0`, `R1`–`R7`, `298` words, <= 300 words) so standing-rule stability stays decoupled from tooling and benchmark releases.
 
+## Unreleased
+
+- Staged hooks read the Git index and branch reviews read `HEAD` for changed files and Markdown link targets. Supplied patches use local file context only when it matches the patch.
+- Preserve real `a/` and `b/` directories. Check both ends of renames for test locks. The default pre-commit hook honors repository locks, and all three hooks check staged paths including deletions and non-code fixtures.
+- Run each mutation baseline and mutant in a fresh copy of the same snapshot, including EV1. Reject stale mutation targets before running tests.
+- Reject unknown or misplaced verification fields, unmatched assertion flags and non-finite JSON numbers. An explicit `expect_json` value of `null` requires JSON null.
+- Detect C# suppressions with null or default justifications and broad empty catches with split headers. Flag SQL placeholder messages when only their continuation line changes.
+
 ## 1.0.0-rc.3 — 7 December 2026
 
 - **C# / `.NET` Layer-1/2/3 gate coverage (`gates/lang_cs_lex.py`, `gates/lang_cs.py`, `gates/lang_cs_structural.py`, `gates/diff_check.py`, `gates/structural.py`, `gates/architecture.py`):** Added full C# lexical scanning (regular, verbatim `@"..."`, interpolated `$"..."` / `$@"..."` / `@$"..."` including C# 11 multiline holes, comments, inner strings, and format clauses, and 3+-quote raw strings) and deterministic + structural + architectural detectors covering xUnit/NUnit/MSTest skips and `*.Tests/` project paths, `#pragma`/`#nullable`/`[SuppressMessage]` and `.csproj`/`Directory.Build.props`/`.editorconfig` warning waivers, broad empty/discard catches, `Debugger.Break/Launch`, `NotImplementedException`, block/expression-bodied/same-line/multiline-attribute test theater (Moq/NSubstitute/FakeItEasy over-mocking plus NUnit `ExpectedResult` & MSTest `ExpectedException` exemptions), silent fallbacks, duplicate blocks, method complexity, commented-out code, and `Environment.GetEnvironmentVariable` boundary scatter while skipping `.NET` `obj` and `bin` build outputs without hiding Python/Node `bin` scripts.

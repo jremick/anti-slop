@@ -521,16 +521,20 @@ class PackagingMetadataTests(unittest.TestCase):
         text = hook_cfg.read_text(encoding="utf-8")
 
         self.assertRegex(text, r"(?m)^-\s+id:\s+anti-slop-diff\s*$")
-        self.assertRegex(text, r"(?m)^\s+entry:\s+anti-slop-diff\s*$")
+        self.assertRegex(text, r"(?m)^\s+entry:\s+anti-slop-diff --pre-commit\s*$")
         self.assertRegex(text, r"(?m)^\s+language:\s+python\s*$")
-        self.assertIn("args: [--no-budget, --allow-test-edit]", text)
+        self.assertIn("args: [--no-budget, --]", text)
+        self.assertIn("args: [--no-budget, --lock-tests, --]", text)
+        self.assertNotIn("--allow-test-edit", text)
+        self.assertEqual(text.count("always_run: true"), 3)
         self.assertRegex(text, r"(?m)^-\s+id:\s+anti-slop-diff-lock-tests\s*$")
         self.assertRegex(text, r"(?m)^-\s+id:\s+anti-slop-review\s*$")
-        self.assertRegex(text, r"(?m)^\s+entry:\s+anti-slop-review\s*$")
+        self.assertRegex(text, r"(?m)^\s+entry:\s+anti-slop-review --pre-commit\s*$")
         file_patterns = re.findall(r"(?m)^\s+files:\s+'([^']+)'\s*$", text)
         self.assertEqual(len(file_patterns), 3)
         for sample in (
             "src/app.py", "src/app.ts", "src/App.cs", "migrations/01.sql",
+            ".anti-slop/config.json", "pytest.ini", "pyproject.toml", "package.json", "fixtures/blob.bin",
             "src/App.csproj", "Directory.Build.props", "Directory.Build.targets", ".editorconfig", "README.md",
         ):
             for pat in file_patterns:
@@ -745,7 +749,7 @@ class DiffCheckNoBudgetCliTests(unittest.TestCase):
         self.assertEqual(proc_fail.returncode, 1)
         self.assertIn("DIFF-DEBUG-LEFTOVER", _codes(json.loads(proc_fail.stdout)["errors"]))
 
-        # Pre-commit default args (--no-budget --allow-test-edit): clean test passes,
+        # Pre-commit default policy (--no-budget): clean test passes,
         # while @pytest.mark.skip is still blocked with DIFF-TEST-SKIP.
         (self.root / "tests").mkdir()
         (self.root / "tests/test_ok.py").write_text(
@@ -759,7 +763,7 @@ class DiffCheckNoBudgetCliTests(unittest.TestCase):
         proc_test_ok = subprocess.run(
             [
                 sys.executable, "-B", str(DIFF_CHECK_SCRIPT),
-                "--no-budget", "--allow-test-edit", "--repo-root", str(self.root), "--json",
+                "--no-budget", "--repo-root", str(self.root), "--json",
                 "tests/test_ok.py",
             ],
             capture_output=True, text=True, check=False,
@@ -770,7 +774,7 @@ class DiffCheckNoBudgetCliTests(unittest.TestCase):
         proc_test_skip = subprocess.run(
             [
                 sys.executable, "-B", str(DIFF_CHECK_SCRIPT),
-                "--no-budget", "--allow-test-edit", "--repo-root", str(self.root), "--json",
+                "--no-budget", "--repo-root", str(self.root), "--json",
                 "tests/test_skipped.py",
             ],
             capture_output=True, text=True, check=False,

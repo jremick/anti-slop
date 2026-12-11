@@ -93,6 +93,8 @@ repos:
       # - id: anti-slop-review
 ```
 
+In the unreleased manifest, `anti-slop-diff` honors `lock_tests` (off by default). `anti-slop-diff-lock-tests` forces the lock on. All three hooks check staged paths for protection, including deleted files and rename sources. They inspect the whole contents of selected source files, Markdown and test configuration. Keep `--` last when overriding hook arguments so filenames beginning with a dash stay positional.
+
 ### 2. Validate Model API and Harness Configs
 
 ```bash
@@ -113,6 +115,10 @@ python3 -B gates/diff_check.py --diff pr.diff --allow-test-edit --allow-test-ski
 ```
 
 Starting budgets (`--max-net-loc 400`, `--max-files 10`, PR comment cap `<= 10`, Fable `concurrent_subagents <= 3`, Neon thinking ratio `<= 4:1`, Neon TTFT `<= 45s`) are `[Heuristic]` defaults to calibrate locally against repository telemetry. Pass `--no-budget` on first-time adoption to enforce only zero-FP objective defects without hitting the default LOC/file caps. Pass repeatable `--exclude <glob>` (or `exclude:` in `action.yml`) with `**`-aware glob matching to skip immutable benchmark artifacts or vendored third-party fixtures without weakening checks on authored files.
+
+`hook --staged-only` reads changed content and Markdown link targets from the index. `review --base REF` uses `HEAD` for those checks and reads policy from the base commit. With `--diff`, full-file analysis uses local content only if the context and additions match at the given line numbers. Otherwise the gates inspect visible hunks, which can omit surrounding declarations or comments.
+
+The C# scanner rejects `null` and `default` as suppression justifications and recognizes broad catches across line breaks. SQL stub checks cover the span from an error statement through its placeholder message, including edits to the message alone.
 
 Engineering-credibility checks in `gates/diff_check.py`:
 
@@ -143,7 +149,7 @@ python3 -B gates/mutate.py --base origin/main --test-cmd "pytest -q" --max-mutan
 python3 -B gates/mutate.py --files src/bookings.ts:10-45 --test-cmd "node --test" --markdown
 ```
 
-Mutation runs in a temporary repository copy. The engine skips `.git`, `.venv`, `node_modules`, bytecode, results and external symlinks. It checks the resolved destination before writing and restoring each mutant. The supplied test command runs with the invoking user's permissions and can access paths outside the copy.
+Mutation takes one snapshot of the working tree, skipping `.git`, `.venv`, `node_modules`, bytecode, results and external symlinks. Each baseline and mutant starts in a fresh copy. This costs extra file I/O and prevents one trial’s files from influencing later scores. The CLI exits 2 when a mutation target disagrees with the supplied patch or the selected branch version. Apply the patch or check out the target first. The supplied test command runs with the invoking user's permissions and can access paths outside the copy.
 
 The engine selects up to `--max-mutants` (default 24) from changed executable lines. It runs the unmutated test command first. JavaScript mutants must pass `node --check` and erasable TypeScript mutants must parse with Node's built-in `stripTypeScriptTypes`. The default test command uses Python `unittest` or `node --test` for JS/TS-only targets.
 

@@ -175,7 +175,7 @@ def find_cs_suppressions(source: str) -> List[Tuple[int, int, str]]:
             continue
         jm = CS_JUSTIFICATION_RE.search(attr_raw)
         reason = next((g for g in jm.groups() if g is not None), "").strip() if jm else ""
-        if not re.search(r"[A-Za-z0-9]{2,}", reason):
+        if (jm and jm.group(4) in ("null", "default")) or not re.search(r"[A-Za-z0-9]{2,}", reason):
             hits.append((s_ln, e_ln, "unjustified '[SuppressMessage]' without a non-empty Justification"))
     return hits
 
@@ -301,14 +301,17 @@ def _advance_catch_header(
 def find_cs_broad_catches(code_only: Sequence[str]) -> List[Tuple[int, int, int, int, int, List[str]]]:
     """Return [(catch_ln, open_ln, open_col, close_ln, close_col, body_lines)] (1-based lines)."""
     hits: List[Tuple[int, int, int, int, int, List[str]]] = []
-    for idx, line in enumerate(code_only):
-        for m in CS_BROAD_CATCH_RE.finditer(line):
-            loc = _advance_catch_header(code_only, idx, m.end())
-            if loc is None:
-                continue
-            span = extract_brace_span(code_only, loc[0], start_col=loc[1])
-            if span is not None:
-                hits.append((idx + 1, span[0] + 1, span[1], span[2] + 1, span[3], span[4]))
+    joined = "\n".join(code_only)
+    for m in CS_BROAD_CATCH_RE.finditer(joined):
+        start = joined.count("\n", 0, m.start())
+        end = start + m.group().count("\n")
+        col = m.end() - joined.rfind("\n", 0, m.end()) - 1
+        loc = _advance_catch_header(code_only, end, col)
+        if loc is None:
+            continue
+        span = extract_brace_span(code_only, loc[0], start_col=loc[1])
+        if span is not None:
+            hits.append((start + 1, span[0] + 1, span[1], span[2] + 1, span[3], span[4]))
     return hits
 
 

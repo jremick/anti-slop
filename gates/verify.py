@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -143,6 +144,19 @@ def _resolve_git_toplevel(path: Path) -> Optional[Path]:
     return Path(top).resolve() if top else None
 
 
+def _finite_json_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("JSON numbers must be finite")
+    return value
+
+
+def _reject_unknown_fields(raw: Dict[str, Any], allowed: Set[str], location: str) -> None:
+    extra = sorted(set(raw) - allowed)
+    if extra:
+        raise VerifyConfigError(f"{location} contains unsupported field(s): {', '.join(extra)}.")
+
+
 def _is_positive_number(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0
 
@@ -202,6 +216,8 @@ def _validate_service_readiness(raw: Dict[str, Any], idx: int) -> Dict[str, Any]
     ready_port = _opt_int_range(raw.get("ready_port"), 1, 65535, f"{prefix}.ready_port")
     ready_status = _opt_int_range(raw.get("ready_status"), 100, 599, f"{prefix}.ready_status")
 
+    if ready_status is not None and ready_url is None:
+        raise VerifyConfigError(f"{prefix}.ready_status requires ready_url.")
     ready_host = raw.get("ready_host", "127.0.0.1")
     if not isinstance(ready_host, str) or not ready_host.strip():
         raise VerifyConfigError(f"{prefix}.ready_host must be a non-empty string.")
@@ -240,7 +256,9 @@ def _validate_service(raw: Any, idx: int, seen_names: Set[str]) -> Dict[str, Any
         raise VerifyConfigError(f"services[{idx}].cwd must be a non-empty string.")
     env = _validate_str_dict(raw.get("env"), f"services[{idx}].env")
     readiness = _validate_service_readiness(raw, idx)
-    return {"name": name.strip(), "command": cmd, "cwd": cwd, "env": env, **readiness}
+    normalized = {"name": name.strip(), "command": cmd, "cwd": cwd, "env": env, **readiness}
+    _reject_unknown_fields(raw, set(normalized), f"services[{idx}] ('{name}')")
+    return normalized
 
 
 def _validate_http_status_list(val: Any, cid: str, idx: int) -> List[int]:
@@ -251,14 +269,14 @@ def _validate_http_status_list(val: Any, cid: str, idx: int) -> List[int]:
     raise VerifyConfigError(f"checks[{idx}] ('{cid}'): expect_status must be an integer or list of integers.")
 
 
-def _validate_http_body(raw: Dict[str, Any], cid: str, idx: int) -> Tuple[Optional[str], bool, Any]:
+def _validate_http_body(raw: Dict[str, Any], cid: str, idx: int) -> Tuple[Optional[str], Any]:
     body = raw.get("body")
     has_json_body = "json_body" in raw and raw["json_body"] is not None
     if body is not None and has_json_body:
         raise VerifyConfigError(f"checks[{idx}] ('{cid}'): specify 'body' or 'json_body', not both.")
     if body is not None and not isinstance(body, str):
         raise VerifyConfigError(f"checks[{idx}] ('{cid}'): body must be a string.")
-    return body, has_json_body, raw.get("json_body")
+    return body, raw.get("json_body")
 
 
 _JSON_RULE_OPERATORS = frozenset({
@@ -344,7 +362,7 @@ def _validate_http_check(raw: Dict[str, Any], cid: str, idx: int) -> Dict[str, A
     if not _is_positive_number(timeout_s):
         raise VerifyConfigError(f"checks[{idx}] ('{cid}'): timeout_s must be a positive number.")
 
-    body, has_json_body, json_body = _validate_http_body(raw, cid, idx)
+    body, json_body = _validate_http_body(raw, cid, idx)
     statuses = _validate_http_status_list(raw.get("expect_status", 200), cid, idx)
     return {
         "id": cid,
@@ -353,13 +371,11 @@ def _validate_http_check(raw: Dict[str, Any], cid: str, idx: int) -> Dict[str, A
         "method": method.strip().upper(),
         "headers": _validate_str_dict(raw.get("headers"), f"checks[{idx}].headers"),
         "body": body,
-        "has_json_body": has_json_body,
         "json_body": json_body,
         "timeout_s": float(timeout_s),
         "max_elapsed_s": _opt_max_elapsed(raw, cid, idx),
         "expect_status": statuses,
-        "has_expect_json": "expect_json" in raw and raw["expect_json"] is not None,
-        "expect_json": raw.get("expect_json"),
+        **({"expect_json": raw["expect_json"]} if "expect_json" in raw else {}),
         "expect_json_rules": _validate_json_rules(raw.get("expect_json_rules"), cid, idx),
         "expect_body_contains": _validate_str_list(raw.get("expect_body_contains"), f"checks[{idx}].expect_body_contains"),
         "expect_body_not_contains": _validate_str_list(
@@ -388,8 +404,7 @@ def _validate_cli_check(raw: Dict[str, Any], cid: str, idx: int) -> Dict[str, An
         "timeout_s": float(timeout_s),
         "max_elapsed_s": _opt_max_elapsed(raw, cid, idx),
         "expect_exit": expect_exit,
-        "has_expect_json": "expect_json" in raw and raw["expect_json"] is not None,
-        "expect_json": raw.get("expect_json"),
+        **({"expect_json": raw["expect_json"]} if "expect_json" in raw else {}),
         "expect_json_rules": _validate_json_rules(raw.get("expect_json_rules"), cid, idx),
         "expect_stdout_contains": _validate_str_list(
             raw.get("expect_stdout_contains"), f"checks[{idx}].expect_stdout_contains"
@@ -411,6 +426,8 @@ def _validate_file_check(raw: Dict[str, Any], cid: str, idx: int) -> Dict[str, A
     if not isinstance(path_val, str) or not path_val.strip():
         raise VerifyConfigError(f"checks[{idx}] ('{cid}'): path must be a non-empty string.")
     must_exist = raw.get("must_exist", True)
+    if must_exist is False:
+        return {"id": cid, "kind": "file", "path": path_val.strip(), "must_exist": False}
     non_empty = raw.get("non_empty", True)
     if not isinstance(must_exist, bool):
         raise VerifyConfigError(f"checks[{idx}] ('{cid}'): must_exist must be a boolean.")
@@ -422,8 +439,7 @@ def _validate_file_check(raw: Dict[str, Any], cid: str, idx: int) -> Dict[str, A
         "path": path_val.strip(),
         "must_exist": must_exist,
         "non_empty": non_empty,
-        "has_expect_json": "expect_json" in raw and raw["expect_json"] is not None,
-        "expect_json": raw.get("expect_json"),
+        **({"expect_json": raw["expect_json"]} if "expect_json" in raw else {}),
         "expect_json_rules": _validate_json_rules(raw.get("expect_json_rules"), cid, idx),
         "contains": _validate_str_list(raw.get("contains"), f"checks[{idx}].contains"),
         "not_contains": _validate_str_list(raw.get("not_contains"), f"checks[{idx}].not_contains"),
@@ -443,20 +459,29 @@ def _validate_check(raw: Any, idx: int, seen_ids: Set[str]) -> Dict[str, Any]:
 
     kind = raw.get("kind")
     if kind == "http":
-        return _validate_http_check(raw, cid, idx)
-    if kind == "cli":
-        return _validate_cli_check(raw, cid, idx)
-    if kind == "file":
-        return _validate_file_check(raw, cid, idx)
-    raise VerifyConfigError(
-        f"checks[{idx}] ('{cid}'): kind must be 'http', 'cli', or 'file' (got {kind!r})."
-    )
+        normalized = _validate_http_check(raw, cid, idx)
+    elif kind == "cli":
+        normalized = _validate_cli_check(raw, cid, idx)
+    elif kind == "file":
+        normalized = _validate_file_check(raw, cid, idx)
+    else:
+        raise VerifyConfigError(
+            f"checks[{idx}] ('{cid}'): kind must be 'http', 'cli', or 'file' (got {kind!r})."
+        )
+    _reject_unknown_fields(raw, set(normalized), f"checks[{idx}] ('{cid}')")
+    return normalized
 
 
 def validate_recipe(data: Any) -> Dict[str, Any]:
     """Validate and normalize a verify recipe dictionary."""
     if not isinstance(data, dict):
         raise VerifyConfigError("Verify recipe root must be a JSON object.")
+    _reject_unknown_fields(data, {"services", "checks"}, "Verify recipe")
+    try:
+        # Cover nested expected values, CLI numbers and programmatic callers too.
+        json.dumps(data, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise VerifyConfigError(f"Recipe requires JSON values with finite numbers: {exc}") from exc
     raw_services = data.get("services", [])
     if not isinstance(raw_services, list):
         raise VerifyConfigError("'services' must be a JSON array.")
@@ -478,7 +503,7 @@ def load_recipe(path: Path | str) -> Dict[str, Any]:
         raise VerifyConfigError(f"Verify recipe file not found: {recipe_path}")
     try:
         raw = json.loads(recipe_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise VerifyConfigError(f"Failed to parse verify recipe {recipe_path}: {exc}") from exc
     return validate_recipe(raw)
 
@@ -666,8 +691,8 @@ def _evaluate_json_payload(
     if not has_expect_json and not rules:
         return []
     try:
-        parsed = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+        parsed = json.loads(raw_text, parse_constant=_finite_json_float, parse_float=_finite_json_float)
+    except ValueError as exc:
         return [f"expected valid JSON in {source_label}, decode error: {exc}"]
 
     failures: List[str] = []
@@ -932,7 +957,7 @@ def _wait_for_service_ready(
 def _prepare_http_request(spec: Dict[str, Any]) -> urllib.request.Request:
     headers = dict(spec["headers"])
     data: Optional[bytes] = None
-    if spec["has_json_body"]:
+    if spec["json_body"] is not None:
         data = json.dumps(spec["json_body"]).encode("utf-8")
         if not any(k.lower() == "content-type" for k in headers):
             headers["Content-Type"] = "application/json"
@@ -951,8 +976,8 @@ def _evaluate_http_assertions(spec: Dict[str, Any], http_status: int, body_text:
     failures.extend(
         _evaluate_json_payload(
             body_text,
-            has_expect_json=spec["has_expect_json"],
-            expect_json=spec["expect_json"],
+            has_expect_json="expect_json" in spec,
+            expect_json=spec.get("expect_json"),
             rules=spec.get("expect_json_rules") or (),
             source_label="HTTP response",
         )
@@ -1064,7 +1089,7 @@ def _evaluate_cli_assertions(
     failures.extend(
         _evaluate_json_payload(
             stdout_text,
-            has_expect_json=bool(spec.get("has_expect_json")),
+            has_expect_json="expect_json" in spec,
             expect_json=spec.get("expect_json"),
             rules=spec.get("expect_json_rules") or (),
             source_label="CLI stdout",
@@ -1146,7 +1171,7 @@ def _evaluate_file_contents(
     failures.extend(
         _evaluate_json_payload(
             content,
-            has_expect_json=bool(spec.get("has_expect_json")),
+            has_expect_json="expect_json" in spec,
             expect_json=spec.get("expect_json"),
             rules=spec.get("expect_json_rules") or (),
             source_label=f"file {rel_label}",
@@ -1417,7 +1442,16 @@ def run_verification(
     write_receipt: bool = True,
 ) -> Dict[str, Any]:
     """Run services and E2E checks, tear down cleanly, and optionally write checksum."""
-    normalized = validate_recipe(recipe)
+    return _run_validated_recipe(
+        validate_recipe(recipe), repo_root=repo_root, mode=mode, recipe_rel_path=recipe_rel_path,
+        receipt_path=receipt_path, write_receipt=write_receipt,
+    )
+
+
+def _run_validated_recipe(
+    normalized: Dict[str, Any], *, repo_root: Path | str, mode: str,
+    recipe_rel_path: Optional[str], receipt_path: Optional[Path | str], write_receipt: bool,
+) -> Dict[str, Any]:
     root = Path(repo_root).resolve()
     target_checksum = _resolve_checksum_path(root, receipt_path)
     checksum_rel = _relativize_if_inside(target_checksum, root)
@@ -1715,57 +1749,43 @@ def _build_adhoc_services(args: argparse.Namespace) -> List[Dict[str, Any]]:
     return [svc]
 
 
-def _build_adhoc_http_checks(args: argparse.Namespace) -> List[Dict[str, Any]]:
-    expect_json_obj: Any = None
-    has_expect_json = args.expect_json is not None
-    if has_expect_json:
-        try:
-            expect_json_obj = json.loads(args.expect_json)
-        except json.JSONDecodeError as exc:
-            raise VerifyConfigError(f"Invalid JSON passed to --expect-json: {exc}") from exc
+def _adhoc_json_expectation(raw: Optional[str]) -> Dict[str, Any]:
+    if raw is None:
+        return {}
+    try:
+        return {"expect_json": json.loads(raw)}
+    except ValueError as exc:
+        raise VerifyConfigError(f"Invalid JSON passed to --expect-json: {exc}") from exc
 
+
+def _build_adhoc_recipe(args: argparse.Namespace) -> Dict[str, Any]:
+    services = _build_adhoc_services(args)
+    expected = _adhoc_json_expectation(args.expect_json)
     checks: List[Dict[str, Any]] = []
     for idx, url in enumerate(args.http_get or [], start=1):
-        chk: Dict[str, Any] = {
+        checks.append({
             "id": f"http-{idx}",
             "kind": "http",
             "url": url,
             "method": args.http_method,
             "timeout_s": args.http_timeout,
-            "expect_status": args.expect_status,
-            "expect_body_contains": list(args.expect_contains or []),
-            "expect_body_not_contains": list(args.expect_not_contains or []),
-        }
-        if has_expect_json:
-            chk["expect_json"] = expect_json_obj
-        checks.append(chk)
-    return checks
-
-
-def _build_adhoc_recipe(args: argparse.Namespace) -> Dict[str, Any]:
-    services = _build_adhoc_services(args)
-    checks = _build_adhoc_http_checks(args)
-    cmd_expect_json: Any = None
-    has_cmd_json = args.expect_json is not None and not args.http_get
-    if has_cmd_json:
-        try:
-            cmd_expect_json = json.loads(args.expect_json)
-        except json.JSONDecodeError as exc:
-            raise VerifyConfigError(f"Invalid JSON passed to --expect-json: {exc}") from exc
+            "expect_status": 200 if args.expect_status is None else args.expect_status,
+            "expect_body_contains": args.expect_contains,
+            "expect_body_not_contains": args.expect_not_contains,
+            **expected,
+        })
     for idx, cmd in enumerate(args.cmd or [], start=1):
-        cli_chk: Dict[str, Any] = {
+        checks.append({
             "id": f"cli-{idx}",
             "kind": "cli",
             "command": cmd,
             "timeout_s": args.cmd_timeout,
-            "expect_exit": args.expect_exit,
-            "expect_stdout_contains": list(args.expect_stdout or []),
-            "expect_stdout_not_contains": list(args.expect_stdout_not or []),
-            "expect_stderr_not_contains": list(args.expect_stderr_not or []),
-        }
-        if has_cmd_json:
-            cli_chk["expect_json"] = cmd_expect_json
-        checks.append(cli_chk)
+            "expect_exit": 0 if args.expect_exit is None else args.expect_exit,
+            "expect_stdout_contains": args.expect_stdout,
+            "expect_stdout_not_contains": args.expect_stdout_not,
+            "expect_stderr_not_contains": args.expect_stderr_not,
+            **({} if args.http_get else expected),
+        })
     for idx, fpath in enumerate(args.file_checks or [], start=1):
         checks.append({"id": f"file-{idx}", "kind": "file", "path": fpath, "must_exist": True, "non_empty": True})
 
@@ -1794,7 +1814,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     adhoc = parser.add_argument_group("one-shot ad-hoc mode (no recipe file required)")
     adhoc.add_argument("--cmd", action="append", default=None, help="Run a one-shot CLI check command (repeatable).")
-    adhoc.add_argument("--expect-exit", type=int, default=0, help="Expected exit code for --cmd (default: 0).")
+    adhoc.add_argument("--expect-exit", type=int, default=None, help="Expected exit code for --cmd (default: 0).")
     adhoc.add_argument("--expect-stdout", action="append", default=None, help="Expected stdout substring for --cmd (repeatable).")
     adhoc.add_argument("--expect-stdout-not", action="append", default=None, help="Forbidden stdout substring for --cmd (repeatable).")
     adhoc.add_argument("--expect-stderr-not", action="append", default=None, help="Forbidden stderr substring for --cmd (repeatable).")
@@ -1809,10 +1829,10 @@ def _build_parser() -> argparse.ArgumentParser:
     adhoc.add_argument("--http-get", action="append", default=None, help="HTTP URL to request and assert against (repeatable).")
     adhoc.add_argument("--http-method", default="GET", help="HTTP method for --http-get checks (default: GET).")
     adhoc.add_argument("--http-timeout", type=float, default=DEFAULT_HTTP_TIMEOUT_S, help="Timeout seconds for --http-get (default: 10).")
-    adhoc.add_argument("--expect-status", type=int, default=200, help="Expected HTTP status code for --http-get (default: 200).")
+    adhoc.add_argument("--expect-status", type=int, default=None, help="Expected HTTP status code for --http-get (default: 200).")
     adhoc.add_argument("--expect-contains", action="append", default=None, help="Expected response body substring for --http-get (repeatable).")
     adhoc.add_argument("--expect-not-contains", action="append", default=None, help="Forbidden response body substring for --http-get (repeatable).")
-    adhoc.add_argument("--expect-json", default=None, help="JSON object/value subset expected in --http-get JSON response.")
+    adhoc.add_argument("--expect-json", default=None, help="JSON value expected in the HTTP response or, without --http-get, CLI stdout. Use null to assert JSON null.")
     adhoc.add_argument("--file", dest="file_checks", action="append", default=None, help="Verify a file exists and is non-empty (repeatable).")
 
     parser.add_argument("--markdown", action="store_true", help="Format output as a PR-ready Markdown evidence table.")
@@ -1837,7 +1857,22 @@ def _emit_error(exc: Exception, *, emit_json: bool) -> int:
     return 2
 
 
+def _validate_adhoc_targets(args: argparse.Namespace) -> None:
+    for target, flags in (
+        ("cmd", ("expect_exit", "expect_stdout", "expect_stdout_not", "expect_stderr_not")),
+        ("http_get", ("expect_status", "expect_contains", "expect_not_contains")),
+        ("start", ("ready_url", "ready_port", "ready_stdout")),
+    ):
+        if not getattr(args, target):
+            for flag in flags:
+                if getattr(args, flag) is not None:
+                    raise VerifyConfigError(f"--{flag.replace('_', '-')} requires --{target.replace('_', '-')}.")
+    if args.expect_json is not None and not (args.cmd or args.http_get):
+        raise VerifyConfigError("--expect-json requires --cmd or --http-get.")
+
+
 def _resolve_execution_recipe(args: argparse.Namespace, root: Path) -> Tuple[Dict[str, Any], str, Optional[str]]:
+    _validate_adhoc_targets(args)
     has_adhoc = any((args.cmd, args.start, args.http_get, args.file_checks))
     if has_adhoc and args.recipe is not None:
         raise VerifyConfigError("Cannot combine --recipe with ad-hoc flags (--cmd, --start, --http-get, --file).")
@@ -1873,7 +1908,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (VerifyConfigError, OSError) as exc:
         return _emit_error(exc, emit_json=args.emit_json)
 
-    report = run_verification(
+    report = _run_validated_recipe(
         recipe,
         repo_root=root,
         mode=mode,

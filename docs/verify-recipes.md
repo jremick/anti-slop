@@ -140,6 +140,10 @@ anti-slop verify --json
 
 ### Recipe Schema Reference
 
+The development version validates the entire recipe before starting services or commands. Unknown keys, assertions for the wrong check kind and non-finite numbers in a recipe cause exit 2 without writing a receipt. A non-finite number in output under JSON verification fails that check. A service with `ready_status` must include `ready_url`. Ad-hoc assertions require the corresponding check. `--expect-json` applies to HTTP when `--http-get` is present and to command stdout otherwise.
+
+Omit `expect_json` to skip the subset assertion. Setting it to `null` explicitly requires a JSON null. For a file that must be absent, specify only `id`, `kind`, `path` and `must_exist` set to `false`.
+
 #### `services` (optional array)
 
 Each entry boots one background service before checks run and tears down its entire process group in reverse startup order inside `try/finally`.
@@ -174,7 +178,7 @@ Every check requires a unique `id` and a `kind` of `"http"`, `"cli"`, or `"file"
 | `timeout_s` | `10` | Request timeout in seconds. |
 | `max_elapsed_s` | `null` | Optional latency ceiling in seconds (fails check if observed elapsed time exceeds threshold). |
 | `expect_status` | `200` | Expected HTTP status integer or list of accepted integers. |
-| `expect_json` | `null` | Recursive JSON subset match against the parsed JSON response (strict `bool` vs `int`). |
+| `expect_json` | omitted | Recursive JSON subset match against the parsed JSON response (strict `bool` vs `int`). |
 | `expect_json_rules` | `[]` | List of path-based contract/metric assertions (`path` + `equals`, `not_equals`, `min`, `max`, `min_len`, `max_len`, `contains`, `not_contains`). |
 | `expect_body_contains` | `[]` | Substrings that must appear in the response body. |
 | `expect_body_not_contains` | `[]` | Substrings forbidden in the response body. |
@@ -189,7 +193,7 @@ Every check requires a unique `id` and a `kind` of `"http"`, `"cli"`, or `"file"
 | `timeout_s` | `30` | Execution timeout in seconds. On timeout, the verifier attempts to terminate the command’s process group. |
 | `max_elapsed_s` | `null` | Optional runtime ceiling in seconds to catch silent slow-path fallbacks. |
 | `expect_exit` | `0` | Expected integer exit code. |
-| `expect_json` | `null` | Optional recursive JSON subset match against parsed CLI stdout. |
+| `expect_json` | omitted | Optional recursive JSON subset match against parsed CLI stdout. |
 | `expect_json_rules` | `[]` | Path-based contract/metric assertions against parsed CLI stdout (e.g., `metrics.throughput_tok_s` `min: 100`, `active_fields` `contains: ["skin_tone", "eye_color"]`). |
 | `expect_stdout_contains` | `[]` | Substrings required in stdout. |
 | `expect_stdout_not_contains` | `[]` | Substrings forbidden in stdout. |
@@ -203,7 +207,7 @@ Every check requires a unique `id` and a `kind` of `"http"`, `"cli"`, or `"file"
 | `path` | required | File path resolved relative to the repository root. |
 | `must_exist` | `true` | When `true`, file must exist as a regular file; when `false`, path must not exist. |
 | `non_empty` | `true` | When `must_exist` is `true`, fail if file size is `0` bytes. |
-| `expect_json` | `null` | Optional recursive JSON subset match against parsed JSON file contents. |
+| `expect_json` | omitted | Optional recursive JSON subset match against parsed JSON file contents. |
 | `expect_json_rules` | `[]` | Path-based contract/metric assertions against parsed JSON file contents. |
 | `contains` | `[]` | Substrings required in the file's UTF-8 text. |
 | `not_contains` | `[]` | Substrings forbidden in the file's UTF-8 text. |

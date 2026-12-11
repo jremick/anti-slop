@@ -2688,6 +2688,7 @@ def check_structural_diff(
     diff_text: str,
     *,
     repo_root: Optional[Path | str] = None,
+    revision: Optional[str] = None,
     strict_structural: bool = False,
     max_func_lines: int = DEFAULT_MAX_FUNC_LINES,
     max_func_branches: int = DEFAULT_MAX_FUNC_BRANCHES,
@@ -2718,14 +2719,7 @@ def check_structural_diff(
         if not added_lines:
             continue
 
-        source: Optional[str] = None
-        if entry["is_new"]:
-            source = "\n".join(text for _, text in entry["added_lines"])
-        elif root_path is not None and (root_path / path).is_file():
-            try:
-                source = (root_path / path).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
+        source = _dc._postimage(entry, root_path, revision)
         if source is not None and not _dc._is_test_file(path):
             old = ("", {}) if entry["is_new"] else _preimage(source, entry)
             if old is None:
